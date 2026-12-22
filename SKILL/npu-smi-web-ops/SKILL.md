@@ -46,19 +46,27 @@ AI agent 运维本面板的速查手册。
 ## 部署 / 更新
 
 ```bash
-docker build --build-arg TARGETPLATFORM=linux/arm64 -t npu-smi-web:latest .
+docker build --build-arg TARGETPLATFORM=linux/arm64 \
+  --build-arg http_proxy=http://61.251.109.93:6688 --build-arg https_proxy=http://61.251.109.93:6688 \
+  -t npu-smi-web:latest .
 docker rm -f npu-smi-web
 docker run -d --name npu-smi-web --restart=unless-stopped \
-  -p 8000:8000 -v /var/lib/npu-smi-web:/app/data npu-smi-web:latest
+  -p 8080:8000 -v /home/c00931237/npu-smi-web/data:/app/data npu-smi-web:latest
 ```
 
-- 镜像走代理需 `--build-arg http_proxy/https_proxy`;自签名证书 Dockerfile 已 `strict-ssl false`
+- 镜像走代理需 `--build-arg http_proxy/https_proxy`;自签名证书 Dockerfile 已 `strict-ssl false`;代理地址 `61.251.109.93:6688`
 - 容器内 `/app` 只读;快速改代码用 `docker cp 文件 npu-smi-web:/app/...` + `docker restart npu-smi-web`
 - `config.json` 含密码不入库;键值版 npu-smi 用 `/usr/local/bin/npu-monitor.sh`(脚本需装到各主机)
-- 端口:宿主 8000 → 容器 8000;API 在 `/api/hosts`
+- 端口:宿主 8080 → 容器 8000;API 在 `/api/hosts`
+- **改代码后必须重建镜像再重建容器**, 勿复用旧镜像(会版本回退);重建后验证 `docker exec npu-smi-web md5sum /app/server.js` 与本地一致
+- 长构建(docker build)用 `tool_exec_async` 后台跑 + `tool_job_status` 轮询, 避免 MCP 超时
 
 ## Common Mistakes
 
 - 忘带 `grep -v grep` → 采集到自身
 - 用 `tr -d "docker-/"` 或 `tr -dc "0-9a-f"` 处理容器 ID → 字母被吃或残留,docker 前缀固定 7 字符用 `cut -c 8-`
 - 模型进程瞬时性:共享环境模型随跑随停,单次采样为空不代表逻辑坏,看 HBM 占用佐证
+- 改代码后重建容器复用旧镜像 → **版本回退**, 容器内代码与仓库不一致(先 docker build 再重建, 用 md5 验证)
+- `tool_sync_code` 同步 ops 后出现 `ops/ops/` 嵌套目录 → health-check 读旧 env.sh 报探活 000;同步后检查落点
+- health-check 探活 000 但手动 curl 200 → 宿主机 `ops/env.sh` 的 `PANEL_PORT` 未同步/同步错位置
+- docker build 卡在 npm install → 缺代理;用 `--build-arg http_proxy/https_proxy` 指向 `61.251.109.93:6688`
