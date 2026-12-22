@@ -23,6 +23,12 @@ const MAX_FUTURE_DAYS = 7;      // 只能排未来一周
 const HOSTS = {};
 for (const h of CONFIG.hosts || []) HOSTS[h.name] = h;
 
+// config.json 中 "disabled": true 的主机完全不参与轮询与模型采集, 面板显示为"已停用"。
+// 用途: 该主机凭据已失效/暂不接入时, 避免每 5s 反复重连产生无谓的失败认证日志。
+function isDisabled(name) {
+  return !!(HOSTS[name] && HOSTS[name].disabled);
+}
+
 // ---------------------------------------------------------------- 工具函数
 
 function nowIso() {
@@ -83,7 +89,11 @@ const RETRY_LIMIT = 5; // 连续失败(断连/解析失败)次数达到该值才
 
 const status = {};
 for (const name of Object.keys(HOSTS)) {
-  status[name] = { connected: false, error: null, chips: [], raw: "", updated_at: null, consecutive_failures: 0, models: [] };
+  if (isDisabled(name)) {
+    status[name] = { connected: false, error: "已停用(不再轮询)", chips: [], raw: "", updated_at: null, consecutive_failures: 0, models: [], disabled: true };
+  } else {
+    status[name] = { connected: false, error: null, chips: [], raw: "", updated_at: null, consecutive_failures: 0, models: [] };
+  }
 }
 
 function pollHost(name) {
@@ -139,7 +149,7 @@ function pollHost(name) {
 }
 
 function pollAll() {
-  Promise.all(Object.keys(HOSTS).map(pollHost)).catch(() => { /* 单机失败已在 status 中标记 */ });
+  Promise.all(Object.keys(HOSTS).filter((n) => !isDisabled(n)).map(pollHost)).catch(() => { /* 单机失败已在 status 中标记 */ });
 }
 pollAll();
 setInterval(pollAll, POLL_INTERVAL);
@@ -249,7 +259,7 @@ function pollModels(name) {
 }
 
 function pollModelsAll() {
-  Promise.all(Object.keys(HOSTS).map(pollModels)).catch(() => { /* 单机失败保留上次结果 */ });
+  Promise.all(Object.keys(HOSTS).filter((n) => !isDisabled(n)).map(pollModels)).catch(() => { /* 单机失败保留上次结果 */ });
 }
 pollModelsAll();
 setInterval(pollModelsAll, MODELS_INTERVAL);
@@ -348,6 +358,7 @@ app.get("/api/hosts", (_req, res) => {
   for (const [name, s] of Object.entries(status)) {
     hosts[name] = {
       connected: s.connected,
+      disabled: !!s.disabled,
       error: s.error,
       chips: s.chips,
       updated_at: s.updated_at,

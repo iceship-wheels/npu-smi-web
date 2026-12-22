@@ -71,6 +71,9 @@ let announcements = {}; // name -> 公告文本
 
 /** 状态表格 + 断连/解析失败信息 */
 function statusHTML(s) {
+  if (s && s.disabled) {
+    return `<div class="host-err">该主机已在 config.json 中停用，不再轮询。</div>`;
+  }
   if (s && s.connected && s.chips.length) {
     const rows = s.chips.map((c) => {
       const hbmPct = c.hbm_total ? (c.hbm_used / c.hbm_total) * 100 : null;
@@ -110,6 +113,7 @@ function statusHTML(s) {
 
 function badgeHTML(s) {
   if (!s) return '<span class="badge warn">加载中</span>';
+  if (s.disabled) return '<span class="badge offline">已停用</span>';
   if (!s.connected) return '<span class="badge offline">已断连，请联系管理员</span>';
   if (!s.chips.length) return '<span class="badge warn">解析失败</span>';
   return '<span class="badge online">在线</span>';
