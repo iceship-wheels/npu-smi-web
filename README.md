@@ -3,8 +3,9 @@
 Real-time NPU status dashboard with reservation queue. Polls hosts via SSH every 5s.
 
 - 实时监控各 NPU 宿主机每张卡的 **AI Core 占用率** 与 **HBM 用量**
-- 维护未来一周的排队占用清单（按设备分卡片，冲突检测，落盘持久化）
+- 占用安排的前端界面暂时隐藏（服务端 API、冲突检测与持久化逻辑保留，可通过 `SHOW_RESERVATIONS` 恢复）
 - 每台设备独立公告栏（双击编辑）
+- HBM 悬停或键盘聚焦即时显示详细容量；运行模型的 PID 支持图标一键复制
 
 ## 文档导航
 
@@ -41,6 +42,15 @@ npu-smi-web/
                           ▼
                   npu-smi (CANN toolkit)
 ```
+
+### 刷新与负载控制
+
+- 默认通过 `/api/events` 使用 SSE：初始返回完整监控快照，之后仅在 NPU、模型或公告的实际展示内容变化时推送，不再周期请求 API。
+- 隐藏标签页会断开 SSE，恢复可见时重新获取最新快照；25 秒注释心跳仅用于维持连接。SSE 不可用或占用功能开启时，降级为 5 秒状态 / 10 秒辅助信息轮询。
+- 前端按主机的语义签名跳过未变化卡片，只替换内容真正变化的 DOM 区域，不打断公告编辑；历史表单输入同样受保护。
+- API 使用弱 ETag / 304 复用未变化的语义数据；`/api/dashboard?hostsOnly=1` 只返回 NPU 状态。
+- 服务端跨客户端复用已序列化快照，同轮更新合并广播，慢客户端不会累积发送缓冲；队列和公告使用内存写穿缓存，直接手工修改 `data/` 后需重启进程才能重新加载。
+- 每台主机的状态、模型采集均为单飞，超时期间不会叠加 SSH 连接；单路命令输出限制为 256 KiB，私钥只在首次使用时读取。
 
 监控 web 与 NPU 宿主机之间通过 **SSH** 采集，需要：
 - web 所在服务器能 SSH 到每台 NPU 主机（密码或密钥认证）
@@ -178,7 +188,7 @@ docker run -d --name npu-smi-web --restart=unless-stopped \
   -p 8000:8000 -v /var/lib/npu-smi-web:/app/data npu-smi-web:latest
 ```
 
-仅改 `data/`（排队/公告）无需重建，直接生效。
+通过页面或 API 修改排队/公告无需重建，立即生效并写回 `data/`；直接手工修改 JSON 文件后需重启进程。
 
 ## 日常运维
 
@@ -189,6 +199,23 @@ docker run -d --name npu-smi-web --restart=unless-stopped \
 | 重启 | `docker restart npu-smi-web` |
 | 停止/删除 | `docker rm -f npu-smi-web`（`data/` 已挂载，数据不丢） |
 | 备份数据 | `cp -r /var/lib/npu-smi-web /backup/` |
+
+## 本地回归
+
+测试仅使用合成主机与临时目录，不读取本机 `config.json`，也不访问生产环境：
+
+```bash
+npm run test:api
+python -m pip install playwright
+python -m playwright install chromium
+npm run test:browser
+```
+
+可用同一组合成遥测对比浏览器请求、DOM 写入与更新耗时（结果写入已被 gitignore 的 `artifacts/`）：
+
+```bash
+python tests/frontend_perf.py --duration 20.6 --output artifacts/frontend-optimized.json
+```
 
 ## 排错
 

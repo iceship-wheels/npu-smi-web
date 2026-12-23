@@ -4,7 +4,9 @@
   "description": "NPU 实时监控与排队占用管理",
   "main": "server.js",
   "scripts": {
-    "start": "node server.js"
+    "start": "node server.js",
+    "test:api": "python tests/api_regression.py",
+    "test:browser": "python tests/browser_regression.py"
   },
   "dependencies": {
     "express": "^4.19.2",

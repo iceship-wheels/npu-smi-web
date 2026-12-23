@@ -3,26 +3,18 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
 <title>NPU-SMI Monitor</title>
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='10' fill='%23111'/%3E%3Ctext x='32' y='45' font-family='Consolas,monospace' font-size='40' font-weight='700' fill='%23fff' text-anchor='middle'%3EN%3C/text%3E%3C/svg%3E">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Bodoni+Moda:opsz,wght@6..96,700;900&family=Playfair+Display:wght@900&display=swap" rel="stylesheet">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%2317282b'/%3E%3Cpath d='M18 46V18h7l14 18V18h7v28h-7L25 28v18z' fill='%237dd3c7'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
-<header>
-  <h1>NPU-SMI Monitor</h1>
-  <span id="refresh-time" class="refresh-time"></span>
-  <div id="big-clock" class="big-clock"></div>
-</header>
-
 <main>
-  <div id="hosts" class="hosts-grid"></div>
-  <p class="hint">重叠仅提示不拦截，请自行协调。只能排未来一周内的占用。<br>项目地址: <a href="https://github.com/iceship-wheels/npu-smi-web" target="_blank" rel="noopener">https://github.com/iceship-wheels/npu-smi-web</a></p>
+  <p id="connection-status" class="connection-status" role="status" hidden>监控服务连接中断，正在自动重试。</p>
+  <div id="hosts" class="hosts-grid" aria-busy="true"></div>
+  <p class="hint"><a href="https://github.com/iceship-wheels/npu-smi-web" target="_blank" rel="noopener">GitHub 项目</a></p>
 </main>
-
-
+<div id="metric-tooltip" class="metric-tooltip" role="tooltip" hidden></div>
 <script src="/static/app.js"></script>
 </body>
 </html>

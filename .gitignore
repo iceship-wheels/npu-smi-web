@@ -16,3 +16,6 @@ q[0-9]*.txt
 *.bak-*
 .cac/
 .codegraph/
+artifacts/
+__pycache__/
+*.pyc
