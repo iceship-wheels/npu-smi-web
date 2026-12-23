@@ -113,7 +113,9 @@ def main():
               const headers = document.querySelectorAll('.chip-table th');
               return Math.abs(headers[1].getBoundingClientRect().width - headers[2].getBoundingClientRect().width) < 1.1;
             }""")
-            assert cards_in_first_row(page) == 3
+            assert cards_in_first_row(page) == 4
+            assert page.locator(".chip-table td").first.evaluate("el => getComputedStyle(el).borderBottomWidth") == "0px"
+            assert page.locator(".chip-table tbody tr").first.evaluate("el => el.getBoundingClientRect().height <= 22")
             assert page.locator(".hbm-usage").count() == 0
             page.screenshot(path=str(ARTIFACTS / "final-desktop.png"), full_page=False)
             page.evaluate("""
@@ -204,8 +206,11 @@ def main():
                 queue[0]["owner"] = "超长占用人名称" * 12
 
             page.set_viewport_size({"width": 1580, "height": 1071})
-            assert cards_in_first_row(page) == 4
+            assert cards_in_first_row(page) == 5
             page.screenshot(path=str(ARTIFACTS / "final-wide.png"), full_page=False)
+            page.set_viewport_size({"width": 2554, "height": 1319})
+            assert cards_in_first_row(page) == 6
+            page.screenshot(path=str(ARTIFACTS / "final-ultrawide.png"), full_page=False)
             page.set_viewport_size({"width": 919, "height": 1256})
             assert cards_in_first_row(page) == 2
             assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1")

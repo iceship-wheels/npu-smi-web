@@ -40,9 +40,9 @@ button:focus-visible, summary:focus-visible, input:focus-visible, a:focus-visibl
 }
 
 main {
-  width: min(100%, 1920px);
-  margin: 0 auto;
-  padding: clamp(16px, 2.2vw, 32px);
+  width: 100%;
+  margin: 0;
+  padding: 12px;
 }
 
 .connection-status {
@@ -56,8 +56,8 @@ main {
 
 .hosts-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 360px), 1fr));
-  gap: 18px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));
+  gap: 12px;
   align-items: start;
 }
 
@@ -84,7 +84,7 @@ main {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 17px 20px 14px 22px;
+  padding: 13px 14px 10px 16px;
 }
 
 .host-name {
@@ -119,9 +119,9 @@ main {
 .badge.offline { color: var(--muted); }
 
 .announce {
-  min-height: 32px;
-  margin: 0 20px 14px 22px;
-  padding: 6px 9px;
+  min-height: 30px;
+  margin: 0 14px 10px 16px;
+  padding: 5px 8px;
   border: 1px dashed var(--line);
   border-radius: 5px;
   color: var(--muted);
@@ -142,9 +142,9 @@ main {
   color: var(--ink);
 }
 .announce[aria-invalid="true"] { border-color: var(--red); }
-.announce-msg { margin: -8px 20px 14px 22px; color: var(--red); font-size: 11px; }
+.announce-msg { margin: -6px 14px 10px 16px; color: var(--red); font-size: 11px; }
 
-.status-box { padding: 0 20px 16px 22px; }
+.status-box { padding: 0 14px 12px 16px; }
 .host-err {
   margin: 0;
   max-height: 112px;
@@ -162,24 +162,24 @@ main {
   width: 100%;
   border-collapse: collapse;
   table-layout: fixed;
+  line-height: 1.15;
 }
 .chip-table th {
-  padding: 0 0 8px;
+  padding: 0 0 5px;
   border-bottom: 1px solid var(--line);
   color: var(--muted);
   font-size: 11px;
   font-weight: 600;
   text-align: left;
 }
-.chip-table th:first-child { width: 52px; }
+.chip-table th:first-child { width: 44px; }
 .chip-table td {
-  padding: 5px 0;
-  border-bottom: 1px solid var(--line-soft);
+  padding: 2px 0;
+  border-bottom: 0;
   vertical-align: middle;
   white-space: nowrap;
 }
-.chip-table tbody tr:last-child td { border-bottom: 0; }
-.chip-table th:not(:first-child), .chip-table td:not(:first-child) { padding-left: 12px; }
+.chip-table th:not(:first-child), .chip-table td:not(:first-child) { padding-left: 8px; }
 .chip-id {
   color: var(--ink);
   font-family: var(--mono);
@@ -246,13 +246,13 @@ main {
 }
 
 .model-box {
-  margin-top: 13px;
-  padding: 11px 12px;
+  margin-top: 10px;
+  padding: 8px 10px;
   border-radius: 7px;
   background: #edf3f2;
 }
 .section-label {
-  margin-bottom: 6px;
+  margin-bottom: 4px;
   color: var(--muted);
   font-size: 11px;
   font-weight: 600;
@@ -379,7 +379,7 @@ main {
   flex-wrap: wrap;
   justify-content: space-between;
   gap: 8px 20px;
-  margin: 22px 2px 0;
+  margin: 14px 2px 0;
   color: var(--muted);
   font-size: 11px;
 }
