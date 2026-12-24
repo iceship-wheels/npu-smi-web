@@ -46,16 +46,37 @@ AI agent 运维本面板的速查手册。
 ## 部署 / 更新
 
 ```bash
+# 在线构建(代理按集群选,见下表)
 docker build --build-arg TARGETPLATFORM=linux/arm64 \
-  --build-arg http_proxy=http://61.251.109.93:6688 --build-arg https_proxy=http://61.251.109.93:6688 \
+  --build-arg http_proxy=http://61.251.108.158:6688 --build-arg https_proxy=http://61.251.108.158:6688 \
   -t npu-smi-web:latest .
+
+# 离线构建(registry 不可达时,复用已有 node_modules,不联网)
+docker build --build-arg TARGETPLATFORM=linux/arm64 \
+  -f /home/c00931237/npu-smi-web/ops/Dockerfile.offline \
+  -t npu-smi-web:latest /home/c00931237/npu-smi-web
+
 docker rm -f npu-smi-web
 docker run -d --name npu-smi-web --restart=unless-stopped \
-  -p 8080:8000 -v /home/c00931237/npu-smi-web/data:/app/data npu-smi-web:latest
+  -p 8080:8000 \
+  -v /home/c00931237/npu-smi-web/data:/app/data \
+  -v /home/c00931237/npu-smi-web/config.json:/app/config.json:ro \
+  npu-smi-web:latest
 ```
 
-- 镜像走代理需 `--build-arg http_proxy/https_proxy`;自签名证书 Dockerfile 已 `strict-ssl false`;代理地址 `61.251.109.93:6688`
-- 容器内 `/app` 只读;快速改代码用 `docker cp 文件 npu-smi-web:/app/...` + `docker restart npu-smi-web`
+### 代理地址(按集群,更新于 2026-12-23)
+
+| 集群 | 代理 |
+| --- | --- |
+| **61 集群** | `61.251.108.158:6688` |
+| 备用 | `141.5.247.39:6688` / `100.105.206.72:6688` / `90.255.0.219:6688` |
+| 通用 | `172.19.152.237:8080` |
+
+> `61.251.109.93:6688` **已失效**,勿再用。
+
+- 自签名证书 Dockerfile 已 `strict-ssl false`;镜像走代理需 `--build-arg http_proxy/https_proxy`
+- **`config.json` 用只读挂载**,不再依赖烤进镜像;改主机配置无需重建镜像,`docker restart npu-smi-web` 即可
+- 容器内 `/app` 只读,改 `server.js`/前端**必须重建镜像**;`docker cp` 到 `/app` 会失败
 - `config.json` 含密码不入库;键值版 npu-smi 用 `/usr/local/bin/npu-monitor.sh`(脚本需装到各主机)
 - 端口:宿主 8080 → 容器 8000;API 在 `/api/hosts`
 - **改代码后必须重建镜像再重建容器**, 勿复用旧镜像(会版本回退);重建后验证 `docker exec npu-smi-web md5sum /app/server.js` 与本地一致
@@ -69,4 +90,7 @@ docker run -d --name npu-smi-web --restart=unless-stopped \
 - 改代码后重建容器复用旧镜像 → **版本回退**, 容器内代码与仓库不一致(先 docker build 再重建, 用 md5 验证)
 - `tool_sync_code` 同步 ops 后出现 `ops/ops/` 嵌套目录 → health-check 读旧 env.sh 报探活 000;同步后检查落点
 - health-check 探活 000 但手动 curl 200 → 宿主机 `ops/env.sh` 的 `PANEL_PORT` 未同步/同步错位置
-- docker build 卡在 npm install → 缺代理;用 `--build-arg http_proxy/https_proxy` 指向 `61.251.109.93:6688`
+- docker build 卡在 npm install → 缺代理;用 `--build-arg http_proxy/https_proxy` 指向对应集群代理(61 集群为 `61.251.108.158:6688`)
+- 构建报 `ETIMEDOUT`/`EAI_AGAIN` 连不上 registry → 代理/DNS 不通,别死磕在线构建。`package.json` 没变就用 `ops/Dockerfile.offline` 离线构建
+- 代理探活: `curl -s -o /dev/null -w '%{http_code}' -x http://<proxy> https://registry.npmjs.org/express`,`000` = 不可用(端口通不代表能出网)
+- 改了 `config.json` 只 `docker rm`+`docker run` 不生效 → 它是 `COPY . .` 打进镜像的;现改为只读挂载 `-v .../config.json:/app/config.json:ro`,漏了这行就会回退到镜像内旧配置
