@@ -3,6 +3,7 @@
 Real-time NPU status dashboard with reservation queue. Polls hosts via SSH every 5s.
 
 - 实时监控各 NPU 宿主机每张卡的 **AI Core 占用率** 与 **HBM 用量**
+- 共享表格排期由 Agent 每小时快照同步，网页只读展示**今天和明天（48 小时）**的机器占用
 - 占用安排的前端界面暂时隐藏（服务端 API、冲突检测与持久化逻辑保留，可通过 `SHOW_RESERVATIONS` 恢复）
 - 每台设备独立公告栏（双击编辑）
 - HBM 悬停或键盘聚焦即时显示详细容量；运行模型的 PID 支持图标一键复制
@@ -11,6 +12,7 @@ Real-time NPU status dashboard with reservation queue. Polls hosts via SSH every
 
 | 你是谁 / 要做什么 | 看哪里 |
 | --- | --- |
+| 使用网页排期、接入表格 Agent、调用排期 API | [docs/schedules.md](docs/schedules.md) |
 | 部署、升级、日常运维本面板 | 本文档（README） |
 | 排查部署期问题（构建失败 / 容器退出 / 断连 / 解析失败） | 本文档「排错」一节 |
 | 排查运行期采集问题（模型不显示 / 容器名显示「宿主」） | [SKILL/npu-smi-web-ops/SKILL.md](SKILL/npu-smi-web-ops/SKILL.md) |
@@ -22,13 +24,16 @@ Real-time NPU status dashboard with reservation queue. Polls hosts via SSH every
 ```
 npu-smi-web/
 ├── server.js             # 后端: SSH 轮询 + HTTP API
+├── schedule-store.js     # 排期快照同步、查询与原子持久化
 ├── static/               # 前端页面
+├── agent/                # Agent 标准化快照同步脚本与示例
+├── docs/schedules.md     # 排期使用与 API 文档
 ├── config.example.json   # 配置模板 (复制为 config.json 后填写)
 ├── scripts/
 │   └── npu-monitor.sh    # 键值版 npu-smi 输出转换脚本 (需安装到各 NPU 主机)
 ├── Dockerfile            # node:22-alpine 镜像
 ├── SKILL/                # AI agent 运维技能手册
-└── data/                 # 运行时持久化 (queue.json / announcements.json, 不入库)
+└── data/                 # 运行时持久化 (queue / announcements / schedules, 不入库)
 ```
 
 ## 架构
@@ -123,7 +128,7 @@ docker build \
 ### 4. 启动容器
 
 ```bash
-mkdir -p /var/lib/npu-smi-web          # 持久化目录 (排队/公告数据)
+mkdir -p /var/lib/npu-smi-web          # 持久化目录 (排队/公告/排期数据)
 docker run -d --name npu-smi-web --restart=unless-stopped \
   -p 8000:8000 \
   -v /var/lib/npu-smi-web:/app/data \
@@ -131,7 +136,7 @@ docker run -d --name npu-smi-web --restart=unless-stopped \
 ```
 
 - 端口：宿主机 `8000` 映射容器 `8000`。冲突时改 `-p <其他端口>:8000`。
-- 数据：`data/` 挂载到宿主机目录，容器删除重建后排队与公告不丢。
+- 数据：`data/` 挂载到宿主机目录，容器删除重建后排队、公告与表格排期不丢。
 - 容器默认以 `node` 用户运行（镜像内 `USER node`），`/app` 内代码只读，改配置需重建镜像或 `docker cp`（`data/` 例外，已挂载）。
 
 **验证**：
@@ -188,7 +193,7 @@ docker run -d --name npu-smi-web --restart=unless-stopped \
   -p 8000:8000 -v /var/lib/npu-smi-web:/app/data npu-smi-web:latest
 ```
 
-通过页面或 API 修改排队/公告无需重建，立即生效并写回 `data/`；直接手工修改 JSON 文件后需重启进程。
+通过页面或 API 修改排队/公告无需重建，立即生效并写回 `data/`；表格 Agent 同步排期同样无需重建。直接手工修改排队/公告 JSON 文件后需重启进程；排期应通过快照 API 更新，不要手工编辑。
 
 ## 日常运维
 

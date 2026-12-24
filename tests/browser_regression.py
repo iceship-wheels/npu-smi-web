@@ -3,6 +3,7 @@
 import json
 import threading
 import time
+from datetime import datetime, timedelta
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -45,6 +46,54 @@ class StaticHandler(SimpleHTTPRequestHandler):
 
 def main():
     hosts, queue, announcements = fixture()
+    hosts["npu-01"]["address"] = "61.47.19.71"
+    hosts["npu-02"]["address"] = "61.47.19.72"
+    hosts["npu-03"]["address"] = "90.90.81.179"
+    now = datetime.now().astimezone()
+    active_start = now.replace(minute=0, second=0, microsecond=0) - timedelta(hours=1)
+    future_start = now.replace(minute=0, second=0, microsecond=0) + timedelta(hours=3)
+    schedule_entries = [
+        {
+            "id": "schedule-active-a",
+            "user": "张三/A12345",
+            "start_time": active_start.isoformat(),
+            "end_time": (active_start + timedelta(hours=2)).isoformat(),
+            "machines": ["61.47.19.71"],
+            "note": "训练任务",
+        },
+        {
+            "id": "schedule-active-b",
+            "user": "张三/A12345",
+            "start_time": active_start.isoformat(),
+            "end_time": (active_start + timedelta(hours=4)).isoformat(),
+            "machines": ["61.47.19.72"],
+            "note": "训练任务",
+        },
+        {
+            "id": "schedule-future",
+            "user": "lisi",
+            "start_time": future_start.isoformat(),
+            "end_time": (future_start + timedelta(hours=2)).isoformat(),
+            "machines": ["90.90.81.179"],
+            "note": "推理验证",
+        },
+    ]
+    schedule_fail = {"enabled": False}
+
+    def schedule_body():
+        return {
+            "success": True,
+            "version": 7,
+            "server_time": datetime.now().astimezone().isoformat(),
+            "window": {
+                "start": now.replace(hour=0, minute=0, second=0, microsecond=0).isoformat(),
+                "end": (now.replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(hours=48)).isoformat(),
+            },
+            "last_scanned_at": now.isoformat(),
+            "last_synced_at": now.isoformat(),
+            "schedules": schedule_entries,
+        }
+
     ARTIFACTS.mkdir(exist_ok=True)
     server = ThreadingHTTPServer(("127.0.0.1", 0), partial(StaticHandler, directory=str(ROOT / "static")))
     thread = threading.Thread(target=server.serve_forever, daemon=True)
@@ -61,7 +110,14 @@ def main():
             def api(route):
                 request = route.request
                 path = request.url.split("/api/", 1)[1].split("?", 1)[0]
-                if path == "dashboard":
+                if path == "v1/schedules" and request.method == "GET":
+                    if schedule_fail["enabled"]:
+                        route.fulfill(status=503, content_type="application/json", body=json.dumps({
+                            "success": False, "error": {"code": "SYNTHETIC", "message": "模拟读取失败"},
+                        }))
+                        return
+                    body = schedule_body()
+                elif path == "dashboard":
                     body = {"hosts": hosts} if "hostsOnly=1" in request.url else {
                         "hosts": hosts, "queue": queue, "announcements": announcements,
                     }
@@ -93,8 +149,137 @@ def main():
             page.wait_for_selector(".host-card")
             assert page.locator(".host-card").count() == 6
             assert page.locator(".chip-table tbody tr").count() == 48
-            assert page.locator("h1, #big-clock, #refresh-time, .host-updated").count() == 0
+            expect(page.locator("h1")).to_have_text("机器使用排期")
+            assert page.locator("#big-clock, #refresh-time, .host-updated").count() == 0
             assert page.locator("link[href*='fonts.googleapis']").count() == 0
+            expect(page.locator(".schedule-table tbody tr")).to_have_count(3)
+            expect(page.locator("#schedule-resize-handle")).to_be_hidden()
+            assert page.locator("#schedule-viewport").evaluate("el => el.style.height === 'auto'")
+            expect(page.locator(".schedule-table")).to_contain_text("张三/A12345")
+            expect(page.locator(".schedule-table")).to_contain_text("61.47.19.72")
+            expect(page.locator(".schedule-now")).to_have_text("进行中")
+            expect(page.locator("#schedule-sync")).to_contain_text("表格扫描于")
+            schedule_fail["enabled"] = True
+            page.locator("#schedule-refresh").click()
+            expect(page.locator("#schedule-error")).to_be_visible()
+            expect(page.locator(".schedule-table")).to_contain_text("张三/A12345")
+            schedule_fail["enabled"] = False
+            page.locator("#schedule-refresh").click()
+            expect(page.locator("#schedule-error")).to_be_hidden()
+
+            active_row = page.locator('tr[data-schedule-id="schedule-active-a+schedule-active-b"]')
+            machine2_tail = page.locator('tr[data-schedule-id="schedule-active-b"]')
+            future_row = page.locator('tr[data-schedule-id="schedule-future"]')
+            npu01 = page.locator('.host-card[data-host="npu-01"]')
+            npu02 = page.locator('.host-card[data-host="npu-02"]')
+            npu03 = page.locator('.host-card[data-host="npu-03"]')
+            expect(active_row).to_have_css("background-color", "rgb(255, 244, 223)")
+            expect(page.locator(".schedule-now")).to_have_css("color", "rgb(154, 91, 24)")
+            active_row.click()
+            expect(active_row).to_have_class("is-active is-source")
+            expect(npu01).to_have_class("host-card is-associated")
+            expect(npu02).to_have_class("host-card is-associated")
+            expect(npu03).to_have_class("host-card")
+            expect(active_row).to_have_css("background-color", "rgb(229, 243, 239)")
+            expect(npu01).to_have_css("background-color", "rgb(239, 248, 245)")
+            expect(npu01).to_have_css("border-top-width", "1px")
+            expect(active_row.locator(".schedule-machines")).to_contain_text("61.47.19.71")
+            expect(active_row.locator(".schedule-machines")).to_contain_text("61.47.19.72")
+            expect(machine2_tail.locator(".schedule-machines")).to_contain_text("61.47.19.72")
+            expect(machine2_tail.locator(".schedule-machines")).not_to_contain_text("61.47.19.71")
+            page.screenshot(path=str(ARTIFACTS / "schedule-link-schedule.png"), full_page=False)
+            active_row.click()
+            expect(active_row).to_have_class("is-active")
+            expect(npu01).to_have_class("host-card")
+            expect(page.locator("#schedule-content .is-source, #schedule-content .is-associated, #hosts .is-source, #hosts .is-associated")).to_have_count(0)
+
+            active_row.focus()
+            active_row.press("Enter")
+            expect(active_row).to_have_attribute("aria-pressed", "true")
+            active_row.press("Escape")
+            expect(page.locator("#schedule-content .is-source, #schedule-content .is-associated, #hosts .is-source, #hosts .is-associated")).to_have_count(0)
+
+            # Future slots are directly selectable too, not only through a machine card.
+            machine2_tail.click()
+            expect(machine2_tail).to_have_class("is-source")
+            expect(npu02).to_have_class("host-card is-associated")
+            expect(npu01).to_have_class("host-card")
+            machine2_tail.click()
+            expect(machine2_tail).to_have_class("")
+            expect(npu02).to_have_class("host-card")
+
+            npu01.locator(".host-name").click()
+            expect(npu01).to_have_class("host-card is-source")
+            expect(npu02).to_have_class("host-card is-associated")
+            expect(active_row).to_have_class("is-active is-associated")
+            expect(npu01).to_have_css("background-color", "rgb(239, 248, 245)")
+            expect(npu02).to_have_css("background-color", "rgb(239, 248, 245)")
+            expect(npu01).to_have_css("border-top-width", "2px")
+            expect(npu02).to_have_css("border-top-width", "1px")
+            expect(future_row).not_to_have_class("is-associated")
+            schedule_entries[0]["note"] = "训练任务（刷新后）"
+            page.locator("#schedule-refresh").click()
+            page.wait_for_function("() => !scheduleRefreshInFlight")
+            expect(active_row).to_contain_text("训练任务（刷新后）")
+            expect(npu01).to_have_class("host-card is-source")
+            expect(npu02).to_have_class("host-card is-associated")
+            expect(active_row).to_have_class("is-active is-associated")
+            page.screenshot(path=str(ARTIFACTS / "schedule-link-machine.png"), full_page=False)
+
+            npu02.locator(".host-name").click()
+            expect(npu02).to_have_class("host-card is-source")
+            expect(npu01).to_have_class("host-card is-associated")
+            expect(active_row).to_have_class("is-active is-associated")
+            expect(machine2_tail).to_have_class("is-associated")
+
+            npu03.locator(".host-name").click()
+            expect(npu03).to_have_class("host-card is-source")
+            expect(npu01).to_have_class("host-card")
+            expect(npu02).to_have_class("host-card")
+            expect(future_row).to_have_class("is-associated")
+            expect(active_row).to_have_class("is-active")
+            npu03.locator(".host-name").click()
+            expect(npu03).to_have_class("host-card")
+            expect(future_row).to_have_class("")
+
+            # Only overflowing content gets a resize slider; short content remains naturally sized.
+            original_schedule_count = len(schedule_entries)
+            for index in range(24):
+                schedule_entries.append({
+                    "id": f"schedule-long-{index}",
+                    "user": f"长列表{index:02d}",
+                    "start_time": future_start.isoformat(),
+                    "end_time": (future_start + timedelta(hours=1)).isoformat(),
+                    "machines": ["90.90.81.179"],
+                    "note": "滚动区域测试",
+                })
+            page.locator("#schedule-refresh").click()
+            page.wait_for_function("() => !scheduleRefreshInFlight")
+            expect(page.locator(".schedule-table tbody tr")).to_have_count(27)
+            viewport = page.locator("#schedule-viewport")
+            resize_handle = page.locator("#schedule-resize-handle")
+            expect(resize_handle).to_be_visible()
+            assert viewport.evaluate("el => el.scrollHeight > el.clientHeight")
+            assert round(viewport.bounding_box()["height"]) == 360
+            handle_box = resize_handle.bounding_box()
+            page.mouse.move(handle_box["x"] + handle_box["width"] / 2, handle_box["y"] + handle_box["height"] / 2)
+            page.mouse.down()
+            page.mouse.move(handle_box["x"] + handle_box["width"] / 2, handle_box["y"] + handle_box["height"] / 2 + 120, steps=6)
+            page.mouse.up()
+            assert round(viewport.bounding_box()["height"]) == 480
+            resize_handle.focus()
+            resize_handle.press("ArrowUp")
+            assert round(viewport.bounding_box()["height"]) == 504
+            resize_handle.dblclick()
+            assert round(viewport.bounding_box()["height"]) == 360
+            page.screenshot(path=str(ARTIFACTS / "schedule-resizable.png"), full_page=False)
+            del schedule_entries[original_schedule_count:]
+            page.locator("#schedule-refresh").click()
+            page.wait_for_function("() => !scheduleRefreshInFlight")
+            expect(page.locator(".schedule-table tbody tr")).to_have_count(3)
+            expect(resize_handle).to_be_hidden()
+            assert viewport.evaluate("el => el.style.height === 'auto'")
+
             first_hbm = page.locator(".meter.hbm").first
             expect(first_hbm).to_have_attribute("data-detail", "12 GB / 64 GB")
             assert first_hbm.get_attribute("title") is None
@@ -128,6 +313,7 @@ def main():
             copy_pid = page.locator(".copy-pid").first
             copy_pid.click()
             expect(copy_pid).to_have_class("copy-pid done")
+            expect(page.locator(".host-card.is-source, .host-card.is-associated")).to_have_count(0)
             assert page.evaluate("window.__copiedPID") == "1200"
             page.evaluate("""
               Object.defineProperty(navigator, 'clipboard', {
@@ -226,11 +412,20 @@ def main():
             mobile.wait_for_selector(".host-card")
             assert mobile.evaluate("document.documentElement.scrollWidth <= innerWidth + 1")
             assert cards_in_first_row(mobile) == 1
+            expect(mobile.locator(".schedule-table tbody tr")).to_have_count(3)
+            if mobile.locator("#schedule-resize-handle").is_visible():
+                assert mobile.locator("#schedule-viewport").evaluate("el => el.scrollHeight > el.clientHeight")
+            else:
+                assert mobile.locator("#schedule-viewport").evaluate("el => el.style.height === 'auto'")
+            expect(mobile.locator(".schedule-table td[data-label='机器 IP']").first).to_contain_text("61.47.19.71")
+            mobile.locator('tr[data-schedule-id="schedule-active-a+schedule-active-b"]').click()
+            expect(mobile.locator('.host-card[data-host="npu-01"]')).to_have_class("host-card is-associated")
+            mobile.locator('tr[data-schedule-id="schedule-active-a+schedule-active-b"]').click()
             expect(mobile.locator(".queue-section, .reservation")).to_have_count(0)
             mobile.screenshot(path=str(ARTIFACTS / "final-mobile.png"), full_page=False)
             assert not errors and not mobile_errors, (errors, mobile_errors)
             browser.close()
-        print("Browser regression passed: instant hover/focus tooltip, PID copy/failure, adaptive layout, SSE visibility")
+        print("Browser regression passed: bidirectional schedule/machine links, refresh/keyboard, mobile, tooltip, PID copy, SSE")
     finally:
         server.shutdown()
         server.server_close()

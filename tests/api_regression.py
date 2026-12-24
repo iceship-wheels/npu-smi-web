@@ -6,6 +6,7 @@ import os
 import shutil
 import socket
 import subprocess
+import sys
 import tempfile
 import time
 import urllib.error
@@ -34,7 +35,9 @@ def request(port, method, path, body=None, headers=None, expected=200):
     except urllib.error.HTTPError as error:
         if error.code == 304 and expected == 304:
             return error.code, dict(error.headers), b""
-        raise
+        payload = error.read()
+        assert error.code == expected, (error.code, payload)
+        return error.code, dict(error.headers), payload
     payload = response.read()
     assert response.status == expected, (response.status, payload)
     return response.status, dict(response.headers), payload
@@ -82,8 +85,10 @@ def main():
     with tempfile.TemporaryDirectory(prefix="npu-smi-web-test-") as temp:
         directory = Path(temp)
         shutil.copy2(ROOT / "server.js", directory / "server.js")
+        shutil.copy2(ROOT / "schedule-store.js", directory / "schedule-store.js")
         (directory / "config.json").write_text(json.dumps({
             "port": 0,
+            "schedule_timezone": "Asia/Shanghai",
             "hosts": [
                 {"name": "npu-a", "host": "127.0.0.1", "username": "synthetic", "disabled": True},
                 {"name": "npu-b", "host": "127.0.0.1", "username": "synthetic", "disabled": True},
@@ -98,6 +103,7 @@ def main():
             _, _, payload = request(port, "GET", "/api/dashboard")
             dashboard = json.loads(payload)
             assert set(dashboard["hosts"]) == {"npu-a", "npu-b"}
+            assert dashboard["hosts"]["npu-a"]["address"] == "127.0.0.1"
             assert dashboard["queue"] == [] and dashboard["announcements"] == {}
 
             sse = http.client.HTTPConnection("127.0.0.1", port, timeout=3)
@@ -112,6 +118,141 @@ def main():
             _, _, payload = request(port, "GET", "/api/dashboard?hostsOnly=1")
             hosts_only = json.loads(payload)
             assert set(hosts_only) == {"hosts"}
+
+            # Schedule snapshot sync: create, query, idempotency, update/delete, and validation.
+            china = timezone(timedelta(hours=8))
+            actual_now = datetime.now(china)
+            scanned_at = actual_now - timedelta(minutes=10)
+            window_start = scanned_at.replace(minute=0, second=0, microsecond=0)
+            window_end = window_start + timedelta(days=7)
+
+            def schedule(record_key, user, from_hour, to_hour, machines, note=""):
+                return {
+                    "record_key": record_key,
+                    "user": user,
+                    "start_time": (window_start + timedelta(hours=from_hour)).isoformat(),
+                    "end_time": (window_start + timedelta(hours=to_hour)).isoformat(),
+                    "machines": machines,
+                    "note": note,
+                }
+
+            first = schedule("sheet-row-1", "张三/A12345", 2, 4, ["61.47.19.71"], "训练")
+            second = schedule("sheet-row-2", "lisi", 5, 7, ["61.47.19.72", "90.90.81.179"])
+            snapshot = {
+                "sync_id": "sync-001",
+                "scanned_at": scanned_at.isoformat(),
+                "window_start": window_start.isoformat(),
+                "window_end": window_end.isoformat(),
+                "schedules": [first, second],
+            }
+            _, _, payload = request(port, "POST", "/api/v1/schedules/sync", snapshot)
+            synced = json.loads(payload)
+            assert synced["success"] and synced["version"] == 1
+            assert synced["changes"] == {"created": 2, "updated": 0, "deleted": 0}
+
+            _, _, payload = request(port, "GET", "/api/v1/schedules")
+            current = json.loads(payload)
+            assert current["version"] == 1 and len(current["schedules"]) == 2
+            midnight = actual_now.replace(hour=0, minute=0, second=0, microsecond=0)
+            assert datetime.fromisoformat(current["window"]["start"]) == midnight
+            assert datetime.fromisoformat(current["window"]["end"]) == midnight + timedelta(hours=48)
+            assert abs(datetime.fromisoformat(current["last_scanned_at"]) - scanned_at) < timedelta(milliseconds=1)
+
+            _, _, payload = request(port, "POST", "/api/v1/schedules/sync", snapshot)
+            assert json.loads(payload)["version"] == 1, "A repeated sync_id must return the original receipt"
+            conflicting_id = dict(snapshot, schedules=[first])
+            _, _, payload = request(port, "POST", "/api/v1/schedules/sync", conflicting_id, expected=409)
+            assert json.loads(payload)["error"]["code"] == "SYNC_ID_CONFLICT"
+
+            _, _, payload = request(port, "GET", "/api/v1/schedules?machine=61.47.19.72")
+            filtered = json.loads(payload)
+            assert [item["user"] for item in filtered["schedules"]] == ["lisi"]
+
+            future_clock = dict(snapshot, sync_id="sync-future-clock", scanned_at="9999-01-01T00:00:00Z")
+            _, _, payload = request(port, "POST", "/api/v1/schedules/sync", future_clock, expected=400)
+            assert json.loads(payload)["error"]["code"] == "INVALID_TIME_RANGE"
+
+            updated_first = dict(first, user="张三/A12345（已修改）")
+            third = schedule("sheet-row-3", "王五", 8, 9, ["61.47.19.73"])
+            second_snapshot = dict(
+                snapshot,
+                sync_id="constructor",
+                scanned_at=(scanned_at + timedelta(minutes=1)).isoformat(),
+                schedules=[updated_first, third],
+            )
+            _, _, payload = request(port, "POST", "/api/v1/schedules/sync", second_snapshot)
+            changed = json.loads(payload)
+            assert changed["version"] == 2
+            assert changed["changes"] == {"created": 1, "updated": 1, "deleted": 1}
+            _, _, payload = request(port, "GET", "/api/v1/schedules")
+            current = json.loads(payload)
+            assert [item["user"] for item in current["schedules"]] == ["张三/A12345（已修改）", "王五"]
+
+            stale = dict(snapshot, sync_id="sync-stale")
+            _, _, payload = request(port, "POST", "/api/v1/schedules/sync", stale, expected=409)
+            assert json.loads(payload)["error"]["code"] == "STALE_SNAPSHOT"
+            invalid_ip = dict(second_snapshot, sync_id="sync-invalid-ip", schedules=[dict(first, machines=["not-an-ip"])])
+            _, _, payload = request(port, "POST", "/api/v1/schedules/sync", invalid_ip, expected=400)
+            assert json.loads(payload)["error"]["code"] == "INVALID_IP_ADDRESS"
+            invalid_hour = dict(second_snapshot, sync_id="sync-invalid-hour", schedules=[
+                dict(first, start_time=(window_start + timedelta(hours=2, minutes=30)).isoformat()),
+            ])
+            _, _, payload = request(port, "POST", "/api/v1/schedules/sync", invalid_hour, expected=400)
+            assert json.loads(payload)["error"]["code"] == "INVALID_TIME_RANGE"
+            _, _, payload = request(port, "GET", "/api/v1/schedules?end=2030-01-01T00%3A00%3A00Z", expected=400)
+            assert json.loads(payload)["error"]["code"] == "QUERY_WINDOW_TOO_LARGE"
+
+            empty_snapshot = dict(
+                snapshot,
+                sync_id="toString",
+                scanned_at=(scanned_at + timedelta(minutes=2)).isoformat(),
+                schedules=[],
+            )
+            _, _, payload = request(port, "POST", "/api/v1/schedules/sync", empty_snapshot)
+            assert json.loads(payload)["changes"]["deleted"] == 2
+            _, _, payload = request(port, "GET", "/api/v1/schedules")
+            assert json.loads(payload)["schedules"] == []
+
+            final_entry = schedule("sheet-row-final", "重启持久化", 10, 12, ["61.47.19.71"])
+            final_snapshot = dict(
+                snapshot,
+                sync_id="__proto__",
+                scanned_at=(scanned_at + timedelta(minutes=3)).isoformat(),
+                schedules=[final_entry],
+            )
+            _, _, payload = request(port, "POST", "/api/v1/schedules/sync", final_snapshot)
+            assert json.loads(payload)["version"] == 4
+            assert (directory / "data" / "schedules.json").is_file()
+
+            # The shipped Agent helper must complete the same HTTP path without third-party packages.
+            helper_input = directory / "agent-input.json"
+            helper_input.write_text(json.dumps([
+                schedule("agent-cli", "命令行Agent", 14, 15, ["61.47.19.74"]),
+            ]), encoding="utf-8")
+            helper = subprocess.run(
+                [sys.executable, str(ROOT / "agent" / "schedule_sync.py"), "--url", f"http://127.0.0.1:{port}",
+                 "--input", str(helper_input)],
+                text=True, capture_output=True, timeout=10,
+            )
+            assert helper.returncode == 0, (helper.stdout, helper.stderr)
+            assert json.loads(helper.stdout)["version"] == 5
+
+            timezone_script = """
+const { ScheduleStore } = require(process.argv[1]);
+const store = new ScheduleStore({ dataDir: process.argv[2], timeZone: 'America/New_York' });
+console.log(JSON.stringify({
+  spring: store.query({}, new Date('2026-03-08T12:00:00Z')).window,
+  fall: store.query({}, new Date('2026-11-01T12:00:00Z')).window,
+}));
+"""
+            timezone_check = subprocess.run(
+                ["node", "-e", timezone_script, str(ROOT / "schedule-store.js"), str(directory)],
+                text=True, capture_output=True, timeout=10,
+            )
+            assert timezone_check.returncode == 0, timezone_check.stderr
+            windows = json.loads(timezone_check.stdout)
+            assert windows["spring"] == {"start": "2026-03-08T05:00:00.000Z", "end": "2026-03-10T04:00:00.000Z"}
+            assert windows["fall"] == {"start": "2026-11-01T04:00:00.000Z", "end": "2026-11-03T05:00:00.000Z"}
 
             _, _, payload = request(port, "GET", "/api/queue")
             first_queue_now = json.loads(payload)["now"]
@@ -172,6 +313,12 @@ def main():
             persisted = json.loads(payload)
             assert len(persisted["queue"]) == 2
             assert persisted["announcements"]["npu-a"] == "维护窗口"
+            _, _, payload = request(port, "GET", "/api/v1/schedules")
+            persisted_schedules = json.loads(payload)
+            assert persisted_schedules["version"] == 5
+            assert [item["user"] for item in persisted_schedules["schedules"]] == ["命令行Agent"]
+            _, _, payload = request(port, "POST", "/api/v1/schedules/sync", final_snapshot)
+            assert json.loads(payload)["version"] == 4, "Sync receipts must survive restart"
             request(port, "DELETE", f"/api/queue/{entry_id}")
             request(port, "DELETE", f"/api/queue/{second_id}")
             request(port, "PUT", "/api/announcements/npu-a", {"text": ""})
@@ -180,7 +327,7 @@ def main():
             assert cleaned["queue"] == [] and cleaned["announcements"] == {}
         finally:
             stop_server(process)
-    print("API regression passed: SSE initial/broadcast, dashboard, hosts-only, ETag 304, overlap, CRUD, persistence")
+    print("API regression passed: schedules sync/query/idempotency/stale/delete/persistence, SSE, ETag, legacy CRUD")
 
 
 if __name__ == "__main__":

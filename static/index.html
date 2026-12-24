@@ -11,7 +11,27 @@
 <body>
 <main>
   <p id="connection-status" class="connection-status" role="status" hidden>监控服务连接中断，正在自动重试。</p>
-  <div id="hosts" class="hosts-grid" aria-busy="true"></div>
+  <section id="schedule-section" class="schedule-section" aria-labelledby="schedule-title">
+    <header class="schedule-head">
+      <div class="schedule-heading">
+        <h1 id="schedule-title">机器使用排期</h1>
+      </div>
+      <div class="schedule-tools">
+        <span id="schedule-sync" class="schedule-sync">尚未获取同步状态</span>
+        <button id="schedule-refresh" class="schedule-refresh" type="button">刷新排期</button>
+      </div>
+    </header>
+    <p id="schedule-error" class="schedule-error" role="status" hidden>排期读取失败，当前显示的是上次成功获取的内容。</p>
+    <div id="schedule-viewport" class="schedule-viewport">
+      <div id="schedule-content" class="schedule-content" aria-busy="true">
+        <p class="schedule-loading">正在读取排期…</p>
+      </div>
+    </div>
+    <div id="schedule-resize-handle" class="schedule-resize-handle" role="slider" tabindex="0" aria-label="调整排期区域高度" aria-orientation="vertical" aria-valuemin="180" aria-valuemax="800" aria-valuenow="360" title="拖动调整高度，方向键微调，双击恢复默认高度" hidden><span aria-hidden="true"></span></div>
+  </section>
+  <section aria-label="NPU 实时状态">
+    <div id="hosts" class="hosts-grid" aria-busy="true"></div>
+  </section>
   <p class="hint"><a href="https://github.com/iceship-wheels/npu-smi-web" target="_blank" rel="noopener">GitHub 项目</a></p>
 </main>
 <div id="metric-tooltip" class="metric-tooltip" role="tooltip" hidden></div>

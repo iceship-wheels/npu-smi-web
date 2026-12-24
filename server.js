@@ -10,12 +10,17 @@ const crypto = require("crypto");
 const express = require("express");
 const { Client } = require("ssh2");
 const { StringDecoder } = require("string_decoder");
+const { ScheduleStore, ScheduleError } = require("./schedule-store");
 
 const BASE_DIR = __dirname;
 const CONFIG = JSON.parse(fs.readFileSync(path.join(BASE_DIR, "config.json"), "utf-8"));
 const DATA_DIR = path.join(BASE_DIR, "data");
 const QUEUE_FILE = path.join(DATA_DIR, "queue.json");
 const ANN_FILE = path.join(DATA_DIR, "announcements.json");
+const scheduleStore = new ScheduleStore({
+  dataDir: DATA_DIR,
+  timeZone: CONFIG.schedule_timezone || process.env.TZ || "Asia/Shanghai",
+});
 
 const POLL_INTERVAL = 5 * 1000; // NPU 状态轮询间隔
 const MODELS_INTERVAL = 30 * 1000; // 运行模型采集间隔
@@ -405,6 +410,7 @@ function getHostSnapshot() {
   const hosts = {};
   for (const [name, s] of Object.entries(status)) {
     hosts[name] = {
+      address: HOSTS[name].host,
       connected: s.connected,
       disabled: !!s.disabled,
       error: s.error,
@@ -535,8 +541,39 @@ setInterval(() => {
 }, 25000).unref();
 
 const app = express();
-app.use(express.json());
+app.use(express.json({ limit: "2mb" }));
 app.use("/static", express.static(path.join(BASE_DIR, "static")));
+
+function sendScheduleError(res, error) {
+  const known = error instanceof ScheduleError;
+  if (!known) console.error("排期 API 内部错误:", error);
+  const status = known ? error.status : 500;
+  res.status(status).json({
+    success: false,
+    error: {
+      code: known ? error.code : "INTERNAL_ERROR",
+      message: known ? error.message : "服务端内部错误",
+      ...(known && error.details ? { details: error.details } : {}),
+    },
+  });
+}
+
+app.post("/api/v1/schedules/sync", (req, res) => {
+  try {
+    res.json(scheduleStore.sync(req.body));
+  } catch (error) {
+    sendScheduleError(res, error);
+  }
+});
+
+app.get("/api/v1/schedules", (req, res) => {
+  try {
+    res.set("Cache-Control", "no-store");
+    res.json(scheduleStore.query(req.query));
+  } catch (error) {
+    sendScheduleError(res, error);
+  }
+});
 
 app.get("/api/announcements", (req, res) => sendSnapshot(req, res, getAnnouncementSnapshot()));
 app.get("/api/events", (req, res) => {
@@ -604,6 +641,17 @@ app.delete("/api/queue/:id", (req, res) => {
   if (kept.length === q.length) return res.status(404).json({ detail: "记录不存在" });
   saveQueue(kept);
   res.json({ ok: true });
+});
+
+// JSON 解析错误也使用统一错误结构，避免 Agent 收到 Express 默认 HTML 错误页。
+app.use((error, _req, res, next) => {
+  if (error && error.type === "entity.too.large") {
+    return sendScheduleError(res, new ScheduleError(413, "PAYLOAD_TOO_LARGE", "JSON 请求体超过 2MB 限制"));
+  }
+  if (error instanceof SyntaxError && error.status === 400 && "body" in error) {
+    return sendScheduleError(res, new ScheduleError(400, "INVALID_JSON", "请求体不是有效 JSON"));
+  }
+  next(error);
 });
 
 const PORT = CONFIG.port || 8000;

@@ -1,5 +1,6 @@
 {
-  "_说明": "复制为 config.json 后填写真实值。hosts 中每个条目为一台 NPU 宿主机。认证方式二选一: 填 password 或 key_path(私钥路径)。command 可选, 默认 npu-smi info -t 5; 对于键值输出格式的 npu-smi, 建议使用 scripts/npu-monitor.sh (需先安装到目标主机 /usr/local/bin/npu-monitor.sh)。command 建议包一层 timeout 10: 远端命令 10 秒未返回即自杀(先于服务端 12 秒超时), 防止宿主机残留挂死的采集进程。",
+  "_说明": "复制为 config.json 后填写真实值。schedule_timezone 决定网页排期默认查询窗口，默认 Asia/Shanghai。hosts 中每个条目为一台 NPU 宿主机。认证方式二选一: 填 password 或 key_path(私钥路径)。command 可选, 默认 npu-smi info -t 5; 对于键值输出格式的 npu-smi, 建议使用 scripts/npu-monitor.sh (需先安装到目标主机 /usr/local/bin/npu-monitor.sh)。command 建议包一层 timeout 10: 远端命令 10 秒未返回即自杀(先于服务端 12 秒超时), 防止宿主机残留挂死的采集进程。",
+  "schedule_timezone": "Asia/Shanghai",
   "hosts": [
     {
       "name": "npu-01",
