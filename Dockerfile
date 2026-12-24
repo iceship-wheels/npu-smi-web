@@ -2,9 +2,10 @@ ARG TARGETPLATFORM
 FROM --platform=$TARGETPLATFORM node:22-alpine
 
 WORKDIR /app
+ARG NPM_STRICT_SSL=true
 
 COPY package.json ./
-RUN npm config set strict-ssl false && npm install --omit=dev
+RUN npm config set strict-ssl "$NPM_STRICT_SSL" && npm install --omit=dev
 
 COPY . .
 

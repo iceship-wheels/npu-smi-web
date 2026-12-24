@@ -87,7 +87,7 @@ def main():
             "server_time": datetime.now().astimezone().isoformat(),
             "window": {
                 "start": now.replace(hour=0, minute=0, second=0, microsecond=0).isoformat(),
-                "end": (now.replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(hours=48)).isoformat(),
+                "end": (now.replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(days=8)).isoformat(),
             },
             "last_scanned_at": now.isoformat(),
             "last_synced_at": now.isoformat(),
@@ -155,14 +155,14 @@ def main():
             expect(page.locator(".schedule-table tbody tr")).to_have_count(3)
             expect(page.locator("#schedule-resize-handle")).to_be_hidden()
             assert page.locator("#schedule-viewport").evaluate("el => el.style.height === 'auto'")
-            expect(page.locator(".schedule-table")).to_contain_text("张三/A12345")
-            expect(page.locator(".schedule-table")).to_contain_text("61.47.19.72")
+            expect(page.locator(".schedule-days")).to_contain_text("张三/A12345")
+            expect(page.locator(".schedule-days")).to_contain_text("61.47.19.72")
             expect(page.locator(".schedule-now")).to_have_text("进行中")
             expect(page.locator("#schedule-sync")).to_contain_text("表格扫描于")
             schedule_fail["enabled"] = True
             page.locator("#schedule-refresh").click()
             expect(page.locator("#schedule-error")).to_be_visible()
-            expect(page.locator(".schedule-table")).to_contain_text("张三/A12345")
+            expect(page.locator(".schedule-days")).to_contain_text("张三/A12345")
             schedule_fail["enabled"] = False
             page.locator("#schedule-refresh").click()
             expect(page.locator("#schedule-error")).to_be_hidden()
@@ -173,13 +173,27 @@ def main():
             npu01 = page.locator('.host-card[data-host="npu-01"]')
             npu02 = page.locator('.host-card[data-host="npu-02"]')
             npu03 = page.locator('.host-card[data-host="npu-03"]')
+            expect(npu01).to_have_class("host-card")
+            expect(npu02).to_have_class("host-card")
+            expect(npu03).to_have_class("host-card is-unreserved")
+            expect(npu01.locator(".badge-slot .badge")).to_have_text("占用中")
+            expect(npu01.locator(".badge-slot .badge")).to_have_css("color", "rgb(13, 118, 110)")
+            expect(npu01.locator(".badge-slot .badge")).to_have_attribute("title", "采集在线，当前存在进行中的预约；仅表示预约状态，不代表实际负载。")
+            expect(npu03.locator(".badge-slot .badge")).to_have_text("无预约")
+            expect(npu03.locator(".badge-slot .badge")).to_have_css("color", "rgb(85, 127, 169)")
+            expect(npu03.locator(".badge-slot .badge")).to_have_attribute("title", "采集在线，当前没有进行中的预约；不代表机器实际空闲，未来预约可在排期表中查看。")
+            expect(npu03).to_have_css("background-color", "rgb(255, 255, 255)")
+            assert npu03.evaluate("el => getComputedStyle(el).backgroundImage") == "none"
+            assert "已停用" in page.evaluate("badgeHTML({ disabled: true }, 'unreserved')")
+            assert "无预约" not in page.evaluate("badgeHTML({ disabled: true }, 'unreserved')")
+            expect(page.locator('.host-card[data-host="npu-04"]')).to_have_class("host-card is-unreserved")
             expect(active_row).to_have_css("background-color", "rgb(255, 244, 223)")
             expect(page.locator(".schedule-now")).to_have_css("color", "rgb(154, 91, 24)")
             active_row.click()
             expect(active_row).to_have_class("is-active is-source")
             expect(npu01).to_have_class("host-card is-associated")
             expect(npu02).to_have_class("host-card is-associated")
-            expect(npu03).to_have_class("host-card")
+            expect(npu03).to_have_class("host-card is-unreserved")
             expect(active_row).to_have_css("background-color", "rgb(229, 243, 239)")
             expect(npu01).to_have_css("background-color", "rgb(239, 248, 245)")
             expect(npu01).to_have_css("border-top-width", "1px")
@@ -233,13 +247,16 @@ def main():
             expect(machine2_tail).to_have_class("is-associated")
 
             npu03.locator(".host-name").click()
-            expect(npu03).to_have_class("host-card is-source")
+            expect(npu03).to_have_class("host-card is-unreserved is-source")
+            expect(npu03).to_have_css("background-color", "rgb(239, 248, 245)")
+            expect(npu03.locator(".badge-slot .badge")).to_have_text("无预约")
+            assert npu03.evaluate("el => getComputedStyle(el).backgroundImage") == "none"
             expect(npu01).to_have_class("host-card")
             expect(npu02).to_have_class("host-card")
             expect(future_row).to_have_class("is-associated")
             expect(active_row).to_have_class("is-active")
             npu03.locator(".host-name").click()
-            expect(npu03).to_have_class("host-card")
+            expect(npu03).to_have_class("host-card is-unreserved")
             expect(future_row).to_have_class("")
 
             # Only overflowing content gets a resize slider; short content remains naturally sized.

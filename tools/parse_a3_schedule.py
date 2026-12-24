@@ -214,7 +214,7 @@ def main():
     import openpyxl
 
     rules = load_rules(args.rules)
-    window_days = args.window_days or rules.get("window", {}).get("days", 7)
+    window_days = args.window_days or rules.get("window", {}).get("days", 8)
 
     workbook = openpyxl.load_workbook(args.input, data_only=True)
     sheet = workbook.worksheets[0]

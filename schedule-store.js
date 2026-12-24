@@ -7,7 +7,8 @@ const path = require("path");
 const crypto = require("crypto");
 const net = require("net");
 
-const MAX_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+const SCHEDULE_WINDOW_DAYS = 8;
+const MAX_WINDOW_MS = SCHEDULE_WINDOW_DAYS * 24 * 60 * 60 * 1000;
 const MAX_CLOCK_SKEW_MS = 5 * 60 * 1000;
 const MAX_SCHEDULES = 5000;
 const MAX_RECEIPTS = 1000;
@@ -203,7 +204,7 @@ class ScheduleStore {
       throw new ScheduleError(400, "INVALID_TIME_RANGE", "window_end 必须晚于 window_start");
     }
     if (windowEnd - windowStart > MAX_WINDOW_MS) {
-      throw new ScheduleError(400, "SYNC_WINDOW_TOO_LARGE", "同步窗口最长为 7 天");
+      throw new ScheduleError(400, "SYNC_WINDOW_TOO_LARGE", `同步窗口最长为 ${SCHEDULE_WINDOW_DAYS} 天`);
     }
     if (this.state.last_scanned_at && scannedMs < Date.parse(this.state.last_scanned_at)) {
       throw new ScheduleError(409, "STALE_SNAPSHOT", "快照扫描时间早于已应用的最新快照", {
@@ -328,19 +329,22 @@ class ScheduleStore {
 
   query(params = {}, now = new Date()) {
     const hasExplicitStart = params.start !== undefined;
+    const hasExplicitEnd = params.end !== undefined;
+    const isDefaultCalendarWindow = !hasExplicitStart && !hasExplicitEnd;
     const startMs = hasExplicitStart
       ? parseTimestamp(String(params.start), "start")
       : startOfDay(now, this.timeZone).getTime();
-    const endMs = params.end !== undefined
+    const endMs = hasExplicitEnd
       ? parseTimestamp(String(params.end), "end")
       : hasExplicitStart
-        ? startMs + 48 * 60 * 60 * 1000
-        : addCalendarDays(new Date(startMs), 2, this.timeZone).getTime();
+        ? startMs + MAX_WINDOW_MS
+        : addCalendarDays(new Date(startMs), SCHEDULE_WINDOW_DAYS, this.timeZone).getTime();
     if (endMs <= startMs) {
       throw new ScheduleError(400, "INVALID_TIME_RANGE", "end 必须晚于 start");
     }
-    if (endMs - startMs > MAX_WINDOW_MS) {
-      throw new ScheduleError(400, "QUERY_WINDOW_TOO_LARGE", "查询窗口最长为 7 天");
+    // 内部默认窗口按 8 个本地日历日计算，跨 DST 时可能为 191～193 小时。
+    if (!isDefaultCalendarWindow && endMs - startMs > MAX_WINDOW_MS) {
+      throw new ScheduleError(400, "QUERY_WINDOW_TOO_LARGE", `查询窗口最长为 ${SCHEDULE_WINDOW_DAYS} 天`);
     }
     let machine;
     if (params.machine !== undefined) {

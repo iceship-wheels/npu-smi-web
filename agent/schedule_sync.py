@@ -43,7 +43,7 @@ def main():
         "sync_id": uuid.uuid4().hex,
         "scanned_at": scanned_at.isoformat(),
         "window_start": window_start.isoformat(),
-        "window_end": (window_start + timedelta(days=7)).isoformat(),
+        "window_end": (window_start + timedelta(days=8)).isoformat(),
         "schedules": schedules,
     }
     request = urllib.request.Request(

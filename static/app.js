@@ -214,6 +214,7 @@ function renderSchedules(data) {
   sync.title = syncedAt ? `最近成功接收：${data.last_synced_at ? fmtDT(data.last_synced_at) : "未知"}` : "Agent 每小时扫描共享表格并同步";
   setHTML($("#schedule-content"), scheduleListHTML(data, lastScheduleView));
   updateScheduleViewport();
+  updateCardReservationStates();
   applyLinkedSelection();
 }
 
@@ -289,6 +290,18 @@ function cardMatchesIP(card, ip) {
 
 function entryMatchesCard(entry, card) {
   return entry.machines.some((ip) => cardMatchesIP(card, ip));
+}
+
+function updateCardReservationStates() {
+  const now = Date.now();
+  const activeEntries = lastScheduleView.filter((entry) =>
+    new Date(entry.start_time).getTime() <= now && now < new Date(entry.end_time).getTime());
+  for (const card of document.querySelectorAll("#hosts .host-card")) {
+    const unreserved = !!lastScheduleData && !activeEntries.some((entry) => entryMatchesCard(entry, card));
+    card.classList.toggle("is-unreserved", unreserved);
+    const reservationState = lastScheduleData ? (unreserved ? "unreserved" : "reserved") : null;
+    setHTML(card.querySelector(".badge-slot"), badgeHTML(hostStatus[card.dataset.host], reservationState));
+  }
 }
 
 function applyLinkedSelection() {
@@ -436,11 +449,17 @@ function statusHTML(s) {
   return `<div class="host-err">正在读取设备状态…</div>`;
 }
 
-function badgeHTML(s) {
+function badgeHTML(s, reservationState = null) {
   if (!s) return '<span class="badge warn">加载中</span>';
   if (s.disabled) return '<span class="badge offline">已停用</span>';
   if (!s.connected) return '<span class="badge offline">已断连</span>';
   if (!s.chips.length) return '<span class="badge warn">解析失败</span>';
+  if (reservationState === "unreserved") {
+    return '<span class="badge unreserved" title="采集在线，当前没有进行中的预约；不代表机器实际空闲，未来预约可在排期表中查看。" aria-label="无预约：采集在线，当前没有进行中的预约，不代表机器实际空闲。">无预约</span>';
+  }
+  if (reservationState === "reserved") {
+    return '<span class="badge reserved" title="采集在线，当前存在进行中的预约；仅表示预约状态，不代表实际负载。" aria-label="占用中：采集在线，当前存在进行中的预约，不代表实际负载。">占用中</span>';
+  }
   return '<span class="badge online">在线</span>';
 }
 
@@ -510,6 +529,7 @@ function updateCards() {
     const ann = card.querySelector(".announce");
     if (ann && document.activeElement !== ann && !ann.dataset.dirty) setText(ann, announcements[name] || "");
   }
+  updateCardReservationStates();
   applyLinkedSelection();
 }
 

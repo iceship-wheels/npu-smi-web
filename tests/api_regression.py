@@ -124,7 +124,7 @@ def main():
             actual_now = datetime.now(china)
             scanned_at = actual_now - timedelta(minutes=10)
             window_start = scanned_at.replace(minute=0, second=0, microsecond=0)
-            window_end = window_start + timedelta(days=7)
+            window_end = window_start + timedelta(days=8)
 
             def schedule(record_key, user, from_hour, to_hour, machines, note=""):
                 return {
@@ -155,7 +155,7 @@ def main():
             assert current["version"] == 1 and len(current["schedules"]) == 2
             midnight = actual_now.replace(hour=0, minute=0, second=0, microsecond=0)
             assert datetime.fromisoformat(current["window"]["start"]) == midnight
-            assert datetime.fromisoformat(current["window"]["end"]) == midnight + timedelta(hours=48)
+            assert datetime.fromisoformat(current["window"]["end"]) == midnight + timedelta(days=8)
             assert abs(datetime.fromisoformat(current["last_scanned_at"]) - scanned_at) < timedelta(milliseconds=1)
 
             _, _, payload = request(port, "POST", "/api/v1/schedules/sync", snapshot)
@@ -171,6 +171,9 @@ def main():
             future_clock = dict(snapshot, sync_id="sync-future-clock", scanned_at="9999-01-01T00:00:00Z")
             _, _, payload = request(port, "POST", "/api/v1/schedules/sync", future_clock, expected=400)
             assert json.loads(payload)["error"]["code"] == "INVALID_TIME_RANGE"
+            too_wide = dict(snapshot, sync_id="sync-too-wide", window_end=(window_start + timedelta(days=8, hours=1)).isoformat())
+            _, _, payload = request(port, "POST", "/api/v1/schedules/sync", too_wide, expected=400)
+            assert json.loads(payload)["error"]["code"] == "SYNC_WINDOW_TOO_LARGE"
 
             updated_first = dict(first, user="张三/A12345（已修改）")
             third = schedule("sheet-row-3", "王五", 8, 9, ["61.47.19.73"])
@@ -232,7 +235,7 @@ def main():
             helper = subprocess.run(
                 [sys.executable, str(ROOT / "agent" / "schedule_sync.py"), "--url", f"http://127.0.0.1:{port}",
                  "--input", str(helper_input)],
-                text=True, capture_output=True, timeout=10,
+                text=True, encoding="utf-8", capture_output=True, timeout=10,
             )
             assert helper.returncode == 0, (helper.stdout, helper.stderr)
             assert json.loads(helper.stdout)["version"] == 5
@@ -247,12 +250,12 @@ console.log(JSON.stringify({
 """
             timezone_check = subprocess.run(
                 ["node", "-e", timezone_script, str(ROOT / "schedule-store.js"), str(directory)],
-                text=True, capture_output=True, timeout=10,
+                text=True, encoding="utf-8", capture_output=True, timeout=10,
             )
             assert timezone_check.returncode == 0, timezone_check.stderr
             windows = json.loads(timezone_check.stdout)
-            assert windows["spring"] == {"start": "2026-03-08T05:00:00.000Z", "end": "2026-03-10T04:00:00.000Z"}
-            assert windows["fall"] == {"start": "2026-11-01T04:00:00.000Z", "end": "2026-11-03T05:00:00.000Z"}
+            assert windows["spring"] == {"start": "2026-03-08T05:00:00.000Z", "end": "2026-03-16T04:00:00.000Z"}
+            assert windows["fall"] == {"start": "2026-11-01T04:00:00.000Z", "end": "2026-11-09T05:00:00.000Z"}
 
             _, _, payload = request(port, "GET", "/api/queue")
             first_queue_now = json.loads(payload)["now"]

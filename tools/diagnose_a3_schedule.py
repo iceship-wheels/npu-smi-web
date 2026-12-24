@@ -17,10 +17,12 @@ from datetime import date, datetime, timedelta, timezone
 sys.path.insert(0, __file__.rsplit("\\", 1)[0].rsplit("/", 1)[0])
 
 from parse_a3_schedule import (  # noqa: E402
-    GROUP_NAME,
+    RULES_PATH,
     SERIAL_EPOCH,
     TZ,
     iter_group_rows,
+    load_rules,
+    matches_group,
     parse_segment,
     split_lines,
 )
@@ -39,11 +41,13 @@ def serial_to_date(value):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--input", required=True)
-    parser.add_argument("--window-days", type=int, default=7)
+    parser.add_argument("--window-days", type=int, default=8)
+    parser.add_argument("--rules", default=str(RULES_PATH))
     args = parser.parse_args()
 
     import openpyxl
 
+    rules = load_rules(args.rules)
     workbook = openpyxl.load_workbook(args.input, data_only=True)
     sheet = workbook.worksheets[0]
     rows = list(sheet.iter_rows(values_only=True))
@@ -51,7 +55,8 @@ def main():
 
     date_columns = []
     odd_headers = []
-    for column in range(4, sheet.max_column):
+    start_column = rules.get("columns", {}).get("date_column_start", 4)
+    for column in range(start_column, sheet.max_column):
         day = serial_to_date(header[column])
         if day:
             date_columns.append((column, day))
@@ -81,12 +86,15 @@ def main():
     print("=" * 70)
     print("2. 分组匹配")
     print("=" * 70)
-    groups = [str(r[0]).strip() for r in rows[1:] if isinstance(r[0], str) and r[0].strip()]
+    group_column = rules.get("columns", {}).get("group_column", 0)
+    groups = [str(r[group_column]).strip() for r in rows[1:]
+              if isinstance(r[group_column], str) and r[group_column].strip()]
     for name in groups:
-        mark = "匹配" if GROUP_NAME in name else "跳过"
+        mark = "匹配" if matches_group(name, rules) else "跳过"
         print(f"  [{mark}] {name}")
-    if not any(GROUP_NAME in g for g in groups):
-        print(f"  [错误] 没有任何分组包含 {GROUP_NAME!r}，解析结果会是空的")
+    if not any(matches_group(g, rules) for g in groups):
+        keywords = rules.get("group", {}).get("group_keywords", [])
+        print(f"  [错误] 没有任何分组匹配规则关键词 {keywords!r}，解析结果会是空的")
         return 1
 
     print()
@@ -95,7 +103,7 @@ def main():
     print("=" * 70)
     total = 0
     unparsed = []
-    for row_index, ip, row in iter_group_rows(rows):
+    for row_index, ip, row in iter_group_rows(rows, rules):
         for column, day in date_columns:
             cell = row[column] if column < len(row) else None
             if cell is None or str(cell).strip() == "":
@@ -103,7 +111,7 @@ def main():
             for segment in split_lines(cell):
                 total += 1
                 try:
-                    if parse_segment(segment, day) is None:
+                    if parse_segment(segment, day, rules) is None:
                         unparsed.append((ip, day, segment))
                 except ValueError as error:
                     unparsed.append((ip, day, f"{segment}  ({error})"))
@@ -119,7 +127,7 @@ def main():
     print("=" * 70)
     for column, day in date_columns[-3:]:
         hits = []
-        for row_index, ip, row in iter_group_rows(rows):
+        for row_index, ip, row in iter_group_rows(rows, rules):
             cell = row[column] if column < len(row) else None
             if cell and str(cell).strip():
                 hits.append(ip)

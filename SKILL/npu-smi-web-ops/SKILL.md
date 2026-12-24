@@ -74,7 +74,7 @@ docker run -d --name npu-smi-web --restart=unless-stopped \
 
 > `61.251.109.93:6688` **已失效**,勿再用。
 
-- 自签名证书 Dockerfile 已 `strict-ssl false`;镜像走代理需 `--build-arg http_proxy/https_proxy`
+- 构建默认保持 npm TLS 严格校验;自签名代理优先配置可信 CA,仅在明确接受风险时临时加 `--build-arg NPM_STRICT_SSL=false`;镜像走代理需 `--build-arg http_proxy/https_proxy`
 - **`config.json` 用只读挂载**,不再依赖烤进镜像;改主机配置无需重建镜像,`docker restart npu-smi-web` 即可
 - 容器内 `/app` 只读,改 `server.js`/前端**必须重建镜像**;`docker cp` 到 `/app` 会失败
 - `config.json` 含密码不入库;键值版 npu-smi 用 `/usr/local/bin/npu-monitor.sh`(脚本需装到各主机)

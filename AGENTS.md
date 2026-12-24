@@ -7,6 +7,25 @@
 
 ---
 
+## 文档分工与任务入口
+
+| 文档 | 职责 |
+| --- | --- |
+| `README.md` | 功能、截图、快速启动、技术栈与测试入口 |
+| `AGENTS.md` | 协作者约束、部署、运维、排错与安全红线 |
+| `docs/schedules.md` | 排期网页行为、Agent 接入与 API 完整契约 |
+| `ops/` | 本机拓扑、执行通道、凭据与运维记录；不入库 |
+
+| 任务 | 入口 |
+| --- | --- |
+| 首次部署 / 更新容器 | 第 3～4 节 |
+| 日常巡检 / 故障定位 | 第 5～6 节；本机存在 harness 时先跑 health-check |
+| 修改代码 / 推送 | 先对齐远端，再遵守第 7～8 节 |
+| 调整表格解析 | 修改 `tools/a3_schedule_rules.json`，按第 9 节诊断和回归 |
+| 修改排期窗口 / API | 同步更新服务端、Agent、A3 规则、测试与 `docs/schedules.md` |
+
+---
+
 ## 1. 本仓库是什么
 
 `npu-smi-web` 是一个实时监控 NPU 集群的 Web 面板，通过 SSH 轮询采集各宿主机每张卡的
@@ -23,15 +42,16 @@ AI Core 占用率与 HBM 用量，并展示由共享表格同步过来的机器�
 ## 2. 强制前置阅读（按顺序）
 
 1. 本文件（部署 / 运维 / 排错）
-2. `ops/README.md` — 运维手册唯一入口：拓扑、凭据来源、harness 脚本清单、日常操作（本机存在 `ops/` 时）
+2. `ops/README.md` — 本机环境运维入口：拓扑、凭据来源、harness 脚本清单、日常操作（本机存在 `ops/` 时）
 3. `SKILL/npu-smi-web-ops/SKILL.md` — AI agent 运维速查：运行期采集故障、部署更新命令、常见坑
 
-> 排障时**先跑 `ops/harness/health-check.sh`** 一键巡检（容器 / HTTP / 各主机采集 / 排队 / 模型），再下结论。
+> 本机存在 `ops/harness/` 时，排障先跑 `ops/harness/health-check.sh` 一键巡检
+> （容器 / HTTP / 各主机采集 / 排队 / 模型），再下结论；没有运维材料时按第 6 节通用步骤排查。
 
 ## 3. 关键事实
 
-- 容器默认以 `node` 用户运行（镜像内 `USER node`），`/app` 内代码**只读**，
-  改配置需重建镜像或 `docker cp`；`data/` 例外，已挂载为可写数据卷。
+- 容器默认以 `node` 用户运行（镜像内 `USER node`），`/app` 内应用代码**只读**；
+  代码改动需重建镜像，`data/` 已挂载为可写数据卷。
 - 数据卷保存排队、公告与排期数据，**删除重建容器不丢**。
 - `config.json` 采用**只读挂载**覆盖进容器：`-v .../config.json:/app/config.json:ro`。
   仅 `docker rm` + `docker run` 不会带入配置改动，必须靠挂载生效。
@@ -98,7 +118,9 @@ docker build \
   -t npu-smi-web:latest .
 ```
 
-> 代理是自签名证书时，Dockerfile 已内置 `npm config set strict-ssl false`。
+> 构建默认保持 npm TLS 严格校验。企业代理使用自签名证书时，优先配置可信 CA。
+> 仅在受控构建环境且明确接受中间人风险时，临时追加 `--build-arg NPM_STRICT_SSL=false`。
+> 不要把真实代理用户名或密码写进会留在 shell 历史中的命令。
 > `apk add python3 make g++` 已从 Dockerfile 移除：express/ssh2 为纯 JS，无需编译；且 apk 经代理下载 APKINDEX 易损坏。
 > 构建较慢属正常，耐心等待 `Successfully tagged`。
 
@@ -107,6 +129,8 @@ docker build \
 依赖 `package.json` 未变动时才能这样做；依赖有变必须真正安装。
 
 ### 4.4 启动容器
+
+> 仅限可信内网。服务没有登录、鉴权或 HTTPS，不要把 8000 端口直接暴露到公网。
 
 ```bash
 mkdir -p /var/lib/npu-smi-web          # 持久化目录（排队/公告/排期）
@@ -118,7 +142,7 @@ docker run -d --name npu-smi-web --restart=unless-stopped \
 ```
 
 - 端口：宿主机 `8000` 映射容器 `8000`。冲突时改 `-p <其他端口>:8000`。
-- `config.json` 必须**只读挂载**，否则配置改动不生效。
+- `config.json` 必须挂载进容器；`:ro` 用于防止容器进程改写配置。宿主机修改已挂载文件后执行 `docker restart` 生效。
 - `restart=unless-stopped`：手动 `docker stop` 后不会自动拉起，需 `docker start`。
 
 **验证**：
@@ -207,7 +231,7 @@ docker run -d --name npu-smi-web --restart=unless-stopped \
 | 显示「解析失败」且 raw 是 `Usage:` 帮助文本 | `npu-smi info -t 5` 不受支持，改用 `npu-monitor.sh`（4.5） |
 | 显示「解析失败」且 raw 是键值文本 | 同上：确认 command 指向 `timeout 10 /usr/local/bin/npu-monitor.sh` |
 | 镜像构建报 `invalid argument` | 补 `--build-arg TARGETPLATFORM=linux/<arch>` |
-| 构建时 npm 报 `SELF_SIGNED_CERT_IN_CHAIN` | 代理中间人证书，Dockerfile 已含 `strict-ssl false` |
+| 构建时 npm 报 `SELF_SIGNED_CERT_IN_CHAIN` | 优先配置可信 CA；仅在明确接受风险时临时使用 `--build-arg NPM_STRICT_SSL=false` |
 | 构建卡在 `FROM node:22-alpine` 拉取 | Docker 访问不了 Hub，改用 hash 作为 `FROM` 做离线构建（见 4.3） |
 | 容器启动即退出 | `docker logs npu-smi-web` 看报错；确认 8000 未被占用 |
 | 排队数据丢失 | 检查 `-v` 挂载是否正确；`/app/data` 是否可写 |
@@ -223,7 +247,7 @@ docker run -d --name npu-smi-web --restart=unless-stopped \
 | --- | --- |
 | 页面提示「尚未收到任何同步」 | Agent 未运行；检查定时任务与扫描日志 |
 | 页面提示「可能滞后」 | 超过 90 分钟无新扫描，检查 Agent 是否存活 |
-| 同步返回 `INVALID_TIME_RANGE` | `window_start` 未对齐整点；窗口最长 7 天；进行中的排期可早于 `window_start` |
+| 同步返回 `INVALID_TIME_RANGE` | `window_start` 未对齐整点；窗口最长 8 天；进行中的排期可早于 `window_start` |
 | 同步返回 `INVALID_FIELD` 且提示 key 重复 | 同一快照内 `record_key` 重复；一个单元格多条预约需带序号 |
 | 同步返回 409 `STALE_SNAPSHOT` | 旧快照晚到，检查 Agent 并发或时钟 |
 | 同步返回 409 `SYNC_ID_CONFLICT` | 同一 `sync_id` 携带了不同内容 |
@@ -239,6 +263,7 @@ docker run -d --name npu-smi-web --restart=unless-stopped \
 对比时注意 **CRLF/LF 差异会干扰 md5**，需归一化换行后再比，否则会误判成文件不同。
 
 推送前务必 `git status` 确认 `ops/`、`config.json`、含密码的脚本**不在**待提交清单里。
+构建镜像前同样检查 `.dockerignore`，真实配置必须通过只读挂载提供，不能依赖构建上下文复制。
 
 > 推送需要的代理与凭证配置属于本机专属，见 `ops/LOCAL.md`。
 
@@ -268,6 +293,20 @@ npm run test:browser
 ```bash
 python tests/frontend_perf.py --duration 20.6 --output artifacts/frontend-optimized.json
 ```
+
+### A3 表格解析器维护
+
+表格分组、列位置或日期结构变化时，优先修改 `tools/a3_schedule_rules.json`，不要先在解析器中硬编码特例。
+诊断和解析均使用合成或获授权的表格文件：
+
+```bash
+python tools/diagnose_a3_schedule.py --input /path/to/schedule.xlsx
+python tools/parse_a3_schedule.py --input /path/to/schedule.xlsx --report
+```
+
+- 服务端与 Agent 的共享表格排期窗口均为 8 天；旧 Reservation 队列的 7 天限制保持不变。
+- 未解析比例、记录数下限、记录数骤降等质量门禁用于阻止残缺快照，不得为了强制上报而绕过。
+- 规则修改后检查窗口覆盖、记录数、未解析片段和 `record_key` 稳定性。
 
 ## 10. 刷新与负载控制（实现参考）
 

@@ -6,3 +6,14 @@ Dockerfile
 .dockerignore
 ops
 data
+config.json
+.git-credentials
+scripts/ssh-run.cjs
+scripts/*secret*
+*.env
+env.sh
+artifacts
+.screenshots
+docs/images
+__pycache__
+*.pyc

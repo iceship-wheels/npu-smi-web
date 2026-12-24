@@ -222,6 +222,15 @@ main {
   background: var(--teal);
 }
 .host-card.offline::before { background: #9aa7a9; }
+.host-card.is-unreserved {
+  border-color: #dde5e6;
+  background: #fff;
+  box-shadow: 0 2px 8px rgba(23, 40, 43, 0.025);
+}
+.host-card.is-unreserved::before { opacity: 0; }
+.host-card.is-unreserved .meter-fill { filter: saturate(0.72) brightness(1.08); }
+.host-card.is-unreserved .meter-track { background: #e8eeee; }
+.host-card.is-unreserved .model-box { background: #f4f7f6; }
 .host-card.is-associated, .host-card.is-source {
   z-index: 1;
   border-color: #a8cec6;
@@ -273,6 +282,8 @@ main {
   background: currentColor;
 }
 .badge.online { color: var(--teal); }
+.badge.reserved { color: var(--teal); }
+.badge.unreserved { color: #557fa9; }
 .badge.warn { color: var(--amber); }
 .badge.offline { color: var(--muted); }
 
