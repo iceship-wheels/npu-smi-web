@@ -1,164 +1,142 @@
-# NPU-SMI Monitor
+<h1 align="center">NPU-SMI Monitor</h1>
 
-实时监控 NPU 集群状态，并把共享表格中的机器使用排期同步到同一个 Web 面板。
-后端通过 SSH 采集每张卡的 AI Core、HBM 和运行模型信息；前端无需构建，直接由 Node.js 服务提供。
+<p align="center">NPU 集群的 8 天排期与实时负载监控</p>
 
-![NPU 实时监控与机器排期面板](docs/images/dashboard-overview.png)
+<p align="center">
+  <a href="#快速启动">快速启动</a> ·
+  <a href="#接入排期">接入排期</a> ·
+  <a href="docs/schedules.md">排期 API</a> ·
+  <a href="AGENTS.md">部署排错</a>
+</p>
 
-> 截图使用合成数据，不包含真实主机状态或凭据。
+![选中 09:00–11:00 的双机预约，时间轴和下方两张监控卡片同时高亮](docs/images/dashboard-overview.png)
 
-## 文档导航
+<p align="center">选中预约，关联机器同步高亮（合成数据）</p>
 
-| 要做什么 | 文档 |
-| --- | --- |
-| 了解功能、启动服务、运行测试 | 本文档 |
-| 查看网页排期、接入 Agent、调用排期 API | [docs/schedules.md](docs/schedules.md) |
-| 部署、升级、日常运维与排错 | [AGENTS.md](AGENTS.md) |
-| 查看 AI agent 运维速查 | [SKILL/npu-smi-web-ops/SKILL.md](SKILL/npu-smi-web-ops/SKILL.md) |
-| 查找本机拓扑、执行通道和凭据来源 | 本地 `ops/`（不入库） |
+## 查看排期和负载
 
-## 功能
+**“无预约”只表示当前没有排期。** 使用机器前，请同时核对实时负载、运行模型和公告。
 
-- **实时监控**：每 5 秒采集 AI Core 与 HBM，每 30 秒采集运行模型和 PID
-- **8 天排期**：按日期查看机器时间轴，支持搜索机器、占用人和备注
-- **表格同步**：Agent 每小时发送完整快照；服务端处理新增、修改、删除、幂等和乱序保护
-- **联动高亮**：点击预约或机器卡片查看关联，点击卡片右上角带箭头的状态定位到对应时段
-- **预约状态**：支持按当前预约和采集状态筛选机器。实际负载请查看 AI Core、HBM 和运行模型
-- **时间轴高度**：排期较多时内部滚动，可拖动底部滑柄调整高度
-- **公告与模型信息**：在指标下方点击“添加公告”或公告旁的铅笔。编辑时可保存或取消，模型 PID 旁可一键复制
+- **查找空档**　切换日期，搜索机器名、IP、占用人或备注。跨天预约按天展示，重叠预约分行显示。
+- **定位机器**　点击时段高亮关联卡片，点击左侧 IP 跳到对应机器。再次点击选中项或按 `Esc` 取消。
+- **反查预约**　点击卡片右上角带箭头的状态，跳到当前或下一条预约。
+- **查看负载**　蓝色表示 AI Core，青色表示 HBM。悬停、聚焦或轻点柱条查看百分比及 HBM 容量。
+- **交接任务**　在指标下方添加或编辑机器公告，在运行模型旁复制 PID。
 
-> 旧的手工占用安排（Reservation）前端默认隐藏；如需恢复，修改 `static/app.js` 中的
-> `SHOW_RESERVATIONS` 代码开关。它与共享表格排期是两套独立数据，仍保持未来 7 天限制。
+## 快速启动
 
-## 架构
+> [!IMPORTANT]
+> 仅在可信内网运行。服务没有登录、鉴权或 HTTPS，请勿将端口直接暴露到公网。
 
-```text
-共享表格 ──> Agent / tools 解析器 ──HTTP 快照──┐
-                                               ▼
-浏览器 ──HTTP/SSE──> npu-smi-web 容器（Node.js + Express）
-                          │
-                          └── SSH:22 ──> NPU 宿主机 ──> npu-smi
-```
+### 配置主机
 
-- 监控端需要能 SSH 到每台 NPU 主机，目标主机需安装 `npu-smi`。
-- 排期保存到 `data/schedules.json`，网页只读展示，不在浏览器中编辑共享表格。
-- 排期接口按内网互信设计，没有鉴权或加密，不应暴露到不可信网络。
-
-## 快速开始
-
-### Docker
-
-> 仅部署在可信内网。当前服务没有登录、鉴权或 HTTPS，`-p 8000:8000` 也不应直接暴露到公网。
+在仓库根目录执行以下命令。已有 `config.json` 时可跳过复制。
 
 ```bash
-cp config.example.json config.json   # 然后填写 hosts 和认证信息
+cp -n config.example.json config.json
+```
 
+参照[配置示例](config.example.json)编辑 `config.json`，为 `hosts` 中的每台机器填写 `name`、`host`、`username` 和 SSH 认证信息（`password` 或 `key_path`）。监控端需要能通过 SSH 访问目标主机。
+
+| 目标主机的 `npu-smi` 输出 | `command` 配置 |
+| --- | --- |
+| 表格，表头包含 `AICore` 或 `HBM` | `timeout 10 npu-smi info -t 5` |
+| 键值对 | 先在目标主机安装 [转换脚本](scripts/npu-monitor.sh)，再使用示例中的 `timeout 10 /usr/local/bin/npu-monitor.sh` |
+
+### Docker 部署
+
+以下示例适用于 ARM64。x86-64 主机请改用 `linux/amd64`。请先创建 `/var/lib/npu-smi-web`，确保容器内的 `node` 用户能写入该目录并读取配置文件。使用私钥时，还需将私钥只读挂载到 `key_path` 指定的位置。
+
+```bash
 docker build --build-arg TARGETPLATFORM=linux/arm64 -t npu-smi-web .
 
 docker run -d --name npu-smi-web --restart=unless-stopped \
   -p 8000:8000 \
   -v /var/lib/npu-smi-web:/app/data \
-  -v $(pwd)/config.json:/app/config.json:ro \
+  -v "$PWD/config.json:/app/config.json:ro" \
   npu-smi-web
 ```
 
-`TARGETPLATFORM` 按宿主机架构选择 `linux/arm64` 或 `linux/amd64`。
-`config.json` 必须按上面方式只读挂载；真实配置已被 `.dockerignore` 排除，不会打入镜像。
+<details>
+<summary>本地开发也可以直接使用 Node.js 22</summary>
 
-验证：
-
-```bash
-curl -s -o /dev/null -w '%{http_code}\n' http://localhost:8000/
-curl -s -o /dev/null -w '%{http_code}\n' http://localhost:8000/api/v1/schedules
-```
-
-完整部署、离线构建、配置更新和排错见 [AGENTS.md](AGENTS.md)。
-
-### 本地开发
+前端使用原生 HTML、CSS 和 JavaScript，无需单独构建。在仓库根目录执行以下命令。
 
 ```bash
-cp config.example.json config.json
-npm install
+npm ci
 npm start
 ```
 
-本地服务只用于开发，不会自动更新生产部署；建议使用 Node.js 22。
+本地服务读取同一份 `config.json`。更新生产代码需另行[同步代码并重建容器](AGENTS.md#46-更新代码配置后重新部署)。
 
-## 排期与 Agent
+</details>
 
-默认查询窗口是 `Asia/Shanghai` 时区中今天 00:00 起 8 个本地日；可通过
-`schedule_timezone` 修改时区。Agent 同步窗口为当前整点至未来 8 天。
+打开 [本机面板](http://localhost:8000/) 查看机器卡片。远程访问时将 `localhost` 换成部署机的内网地址。也可以用以下命令检查接口。
 
-```text
-POST /api/v1/schedules/sync   上传完整快照
-GET  /api/v1/schedules        查询默认 8 天窗口，可按时间、IP、用户过滤
+```bash
+curl -fsS http://localhost:8000/api/hosts
+curl -fsS http://localhost:8000/api/v1/schedules
 ```
 
-通用 Agent 只需生成标准化 JSON，然后调用：
+## 接入排期
+
+监控可以独立运行。接入排期时，先将共享表格解析成[标准化 JSON](agent/schedules.example.json)，再由 Agent 每小时上传一次**完整快照**。网页只读展示排期，修改预约请回到共享表格。
 
 ```bash
 python3 agent/schedule_sync.py \
-  --url http://<面板地址>:8000 \
+  --url http://127.0.0.1:8000 \
   --input /path/to/current-schedules.json
 ```
 
-A3 表格解析规则集中在 `tools/a3_schedule_rules.json`。表格结构变化时先调整规则并诊断，
-不要为了通过同步而跳过质量门禁：
+| 接口 | 时间范围 |
+| --- | --- |
+| [`POST /api/v1/schedules/sync`](docs/schedules.md#5-同步-api) | 从当前整点起的 8 天。新快照替换窗口内的排期，空数组会清空窗口内的记录。 |
+| [`GET /api/v1/schedules`](docs/schedules.md#6-网页查询-api) | 默认从今天零点起展示 8 个本地日。排期时区由 `schedule_timezone` 指定，默认 `Asia/Shanghai`。 |
+
+网页每分钟刷新排期。表格修改要等下一次 Agent 扫描并上传后才会显示，最近扫描时间见面板右上角。
+
+<details>
+<summary>A3 表格解析与诊断</summary>
+
+解析工具使用 Python 3 和 `openpyxl`。表格分组、列位置或日期结构变化时，优先调整 [A3 解析规则](tools/a3_schedule_rules.json)。
 
 ```bash
+python3 -m pip install openpyxl
 python3 tools/diagnose_a3_schedule.py --input /path/to/schedule.xlsx
 python3 tools/parse_a3_schedule.py --input /path/to/schedule.xlsx --report
 ```
 
-字段契约、重试规则、质量门禁和运维说明见 [docs/schedules.md](docs/schedules.md)。
+上传前检查窗口覆盖范围、记录数、未解析片段和 `record_key` 稳定性。保留质量门禁，避免残缺快照覆盖已有排期。
 
-## 技术栈
+</details>
 
-| 层 | 选型 |
-| --- | --- |
-| 运行时 | Node.js 22（Alpine 镜像） |
-| 后端 | Express 4 + ssh2 |
-| 前端 | 原生 HTML / CSS / JavaScript，无构建步骤 |
-| 实时推送 | Server-Sent Events（SSE），支持降级轮询 |
-| 持久化 | JSON 文件原子写入，挂载数据卷 |
-| 表格工具 | Python 3 + openpyxl，规则与解析逻辑分离 |
-| 部署 | Docker 单容器 |
+<details>
+<summary>旧版手工占用安排（Reservation）</summary>
 
-## 目录结构
+旧版功能默认隐藏，可在 [static/app.js](static/app.js) 中启用 `SHOW_RESERVATIONS`。它与共享表格排期独立，仍限制在未来 7 天内。
 
-```text
-npu-smi-web/
-├── server.js               # SSH 轮询与 HTTP API
-├── schedule-store.js       # 排期快照、查询与持久化
-├── static/                 # 监控和排期前端
-├── agent/                  # 通用快照同步脚本
-├── tools/                  # A3 表格解析、诊断与规则
-├── docs/                   # 排期文档和合成界面截图
-├── tests/                  # API、浏览器和性能回归
-├── scripts/npu-monitor.sh  # 键值版 npu-smi 输出转换
-├── config.example.json
-├── Dockerfile
-└── data/                   # 运行时数据（不入库）
-```
+</details>
 
-## 测试
+## 开发与运维
 
-测试使用合成主机与临时目录，不读取生产配置，也不访问生产环境：
+- [监控服务](server.js) 使用 Express 和 ssh2，每 5 秒采集卡状态，每 30 秒采集模型和 PID。
+- [监控面板](static/app.js) 通过 SSE 接收更新，支持降级轮询。[时间轴](static/timeline.js) 处理日期、跨天和重叠预约。
+- [排期存储](schedule-store.js) 校验并保存快照。排期、公告和排队数据以 JSON 文件持久化到 `data/`。
+
+[部署与排错手册](AGENTS.md) · [Agent 运维速查](SKILL/npu-smi-web-ops/SKILL.md) · [Dockerfile](Dockerfile) · [本地测试](#本地测试)
+
+`config.json`、`ops/`、`data/` 和含密钥的本地脚本不得提交或打入镜像。提交前检查 `git status`，构建前检查 [.dockerignore](.dockerignore)。
+
+## 本地测试
+
+需要 Node.js 和 Python 3。测试使用合成主机与临时目录，无需真实 NPU 或生产配置。
 
 ```bash
+npm ci
 npm run test:api
 python -m pip install playwright
 python -m playwright install chromium
 npm run test:browser
 ```
 
-浏览器测试同时生成桌面、手机、联动和时间轴滚动截图到已被 gitignore 的 `artifacts/`。
-性能回归命令见 [AGENTS.md](AGENTS.md#9-本地回归测试)。
-
-## 配置与安全
-
-认证方式二选一：`password` 或 `key_path`，详见 `config.example.json`。
-
-- `config.json`、`ops/`、`data/` 和本地密钥脚本不得提交、推送或打入镜像。
-- 提交前检查 `git status`；构建前检查 `.dockerignore`。
-- 文档截图只能使用合成数据，不得包含真实密码、令牌或敏感拓扑。
+浏览器测试将桌面、手机和交互截图写入 `artifacts/`。文档截图仅使用合成数据。更多命令见[性能回归与测试说明](AGENTS.md#9-本地回归测试)。
