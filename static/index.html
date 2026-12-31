@@ -4,37 +4,62 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light">
-<title>NPU-SMI Monitor</title>
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%2317282b'/%3E%3Cpath d='M18 46V18h7l14 18V18h7v28h-7L25 28v18z' fill='%237dd3c7'/%3E%3C/svg%3E">
+<title>NPU-SMI 机器排期与实时监控</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%232655cf'/%3E%3Cpath d='M18 46V18h7l14 18V18h7v28h-7L25 28v18z' fill='white'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
 <main>
   <p id="connection-status" class="connection-status" role="status" hidden>监控服务连接中断，正在自动重试。</p>
-  <section id="schedule-section" class="schedule-section" aria-labelledby="schedule-title">
-    <header class="schedule-head">
-      <div class="schedule-heading">
-        <h1 id="schedule-title">机器使用排期</h1>
-      </div>
+  <section id="schedule-section" aria-labelledby="schedule-title">
+    <header class="section-head">
+      <h1 id="schedule-title">机器排期</h1>
       <div class="schedule-tools">
-        <span id="schedule-sync" class="schedule-sync">尚未获取同步状态</span>
-        <button id="schedule-refresh" class="schedule-refresh" type="button">刷新排期</button>
+        <span id="schedule-sync"></span>
+        <button id="schedule-refresh" class="control" type="button" aria-label="刷新排期" title="刷新排期">
+          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M20 10a8 8 0 1 0-2 7M20 4v6h-6"/></svg>
+        </button>
       </div>
     </header>
-    <p id="schedule-error" class="schedule-error" role="status" hidden>排期读取失败，当前显示的是上次成功获取的内容。</p>
-    <div id="schedule-viewport" class="schedule-viewport">
-      <div id="schedule-content" class="schedule-content" aria-busy="true">
-        <p class="schedule-loading">正在读取排期…</p>
+    <div class="schedule-panel">
+      <div id="schedule-toolbar" hidden>
+        <div id="schedule-dates" role="group" aria-label="排期日期"></div>
+        <label class="search">
+          <svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
+          <input id="schedule-search" type="search" aria-label="搜索机器、占用人或备注" placeholder="搜索机器、占用人或备注" maxlength="200" autocomplete="off">
+        </label>
+      </div>
+      <p id="schedule-error" class="schedule-error" role="status" hidden></p>
+      <div id="schedule-viewport" class="schedule-viewport">
+        <div id="schedule-content" class="schedule-content" aria-busy="true">
+          <p class="schedule-loading">正在读取排期…</p>
+        </div>
+      </div>
+      <div id="schedule-foot" hidden>
+        <div class="legend"><span>进行中</span><span>未开始</span><span>已结束</span></div>
+        <div id="schedule-resize-handle" class="schedule-resize-handle" role="slider" tabindex="0" aria-label="调整排期区域高度" aria-orientation="vertical" aria-valuemin="180" aria-valuemax="800" aria-valuenow="360" title="拖动调整高度，方向键微调，双击恢复默认高度" hidden><span aria-hidden="true"></span></div>
+        <span id="schedule-zone"></span>
       </div>
     </div>
-    <div id="schedule-resize-handle" class="schedule-resize-handle" role="slider" tabindex="0" aria-label="调整排期区域高度" aria-orientation="vertical" aria-valuemin="180" aria-valuemax="800" aria-valuenow="360" title="拖动调整高度，方向键微调，双击恢复默认高度" hidden><span aria-hidden="true"></span></div>
   </section>
-  <section aria-label="NPU 实时状态">
+  <section id="monitor" aria-labelledby="monitor-title">
+    <header class="section-head">
+      <h2 id="monitor-title">NPU 监控</h2>
+      <select id="host-filter" class="control" aria-label="筛选监控机器">
+        <option value="all">全部机器</option>
+        <option value="reserved">占用中</option>
+        <option value="unreserved">无预约</option>
+        <option value="offline">采集异常或停用</option>
+      </select>
+    </header>
     <div id="hosts" class="hosts-grid" aria-busy="true"></div>
+    <p id="hosts-empty" hidden>没有符合条件的机器</p>
   </section>
   <p class="hint"><a href="https://github.com/iceship-wheels/npu-smi-web" target="_blank" rel="noopener">GitHub 项目</a></p>
 </main>
 <div id="metric-tooltip" class="metric-tooltip" role="tooltip" hidden></div>
+<div id="schedule-tooltip" role="tooltip" hidden></div>
+<script src="/static/timeline.js"></script>
 <script src="/static/app.js"></script>
 </body>
 </html>

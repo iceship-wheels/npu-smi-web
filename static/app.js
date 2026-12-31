@@ -31,12 +31,24 @@ function formatMB(value) {
   const gb = mb / 1024;
   return `${Number.isInteger(gb) ? gb : gb.toFixed(1)} GB`;
 }
-function bar(pct, warn = 50, high = 85, kind = "", detail = "") {
+function bar(kind) {
+  const attrs = kind === "hbm" ? ' role="img" tabindex="0"' : "";
+  return `<span class="meter ${kind}"${attrs}><span class="meter-track" aria-hidden="true"><span class="meter-fill"></span></span><span class="meter-value"></span></span>`;
+}
+
+function updateMeter(meter, pct, detail) {
   const numeric = Number(pct);
   const p = Number.isFinite(numeric) ? Math.max(0, Math.min(100, numeric)) : 0;
-  const cls = p >= high ? "high" : p >= warn ? "warn" : "";
-  const attrs = detail ? ` role="img" tabindex="0" data-detail="${esc(detail)}" aria-label="${esc(detail)}，使用率 ${p.toFixed(0)}%"` : "";
-  return `<span class="meter ${kind} ${cls}"${attrs}><span class="meter-track" aria-hidden="true"><span class="meter-fill" style="--value:${p}%"></span></span><span class="meter-value">${p.toFixed(0)}<small>%</small></span></span>`;
+  if (meter.__value === p && meter.dataset.detail === detail) return;
+  meter.__value = p;
+  meter.classList.toggle("high", p >= 85);
+  meter.querySelector(".meter-fill").style.setProperty("--value", `${p}%`);
+  setText(meter.querySelector(".meter-value"), p.toFixed(0));
+  if (detail) {
+    meter.dataset.detail = detail;
+    meter.setAttribute("aria-label", `${detail}，使用率 ${p.toFixed(0)}%`);
+    if (meter.matches(":hover, :focus")) setText($("#metric-tooltip"), detail);
+  }
 }
 
 /** ps etime (SS / MM:SS / HH:MM:SS / D-HH:MM:SS) -> "已运行 1d 2h 3m" */
@@ -95,55 +107,51 @@ function setText(el, text) {
   if (el.textContent !== text) el.textContent = text;
 }
 
-function scheduleDayKey(value) {
-  const d = new Date(value);
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+const params = new URLSearchParams(location.search);
+let dateKey = params.get("day");
+let scheduleQuery = params.get("q") || "";
+let scheduleNow = 0;
+let selectedDay;
+let scheduleMachines = new Map();
+
+function updateURL() {
+  const url = new URL(location.href);
+  const filter = $("#host-filter").value;
+  for (const [key, value] of Object.entries({
+    view: "", // Discard the legacy view parameter when opening saved links.
+    day: dateKey, q: scheduleQuery, hosts: filter === "all" ? "" : filter,
+  })) {
+    if (value) url.searchParams.set(key, value);
+    else url.searchParams.delete(key);
+  }
+  if (url.href !== location.href) history.replaceState(null, "", url);
 }
 
-function scheduleDayTitle(key) {
-  const [year, month, day] = key.split("-").map(Number);
-  const date = new Date(year, month - 1, day);
-  const weekday = ["日", "一", "二", "三", "四", "五", "六"][date.getDay()];
-  return `${month}月${day}日 周${weekday}`;
-}
-
-function scheduleTime(value) {
-  const d = new Date(value);
-  return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
-}
-
-function scheduleRange(entry) {
-  const start = new Date(entry.start_time), end = new Date(entry.end_time);
-  const startText = scheduleTime(start);
-  const endText = scheduleDayKey(entry.start_time) === scheduleDayKey(entry.end_time)
-    ? scheduleTime(end)
-    : `${end.getMonth() + 1}月${end.getDate()}日 ${scheduleTime(end)}`;
-  return `${startText}–${endText}`;
+function matchesText(query, ...fields) {
+  return !query || fields.some(field => field?.toLowerCase().includes(query));
 }
 
 function scheduleDisplayEntries(data) {
   const byUser = new Map();
   for (const entry of data.schedules) {
     if (!byUser.has(entry.user)) byUser.set(entry.user, []);
-    byUser.get(entry.user).push(entry);
+    byUser.get(entry.user).push({ ...entry, start: Date.parse(entry.start_time), end: Date.parse(entry.end_time) });
   }
   const result = [];
   for (const [user, entries] of byUser) {
-    const boundaries = [...new Set(entries.flatMap((entry) => [
-      new Date(entry.start_time).getTime(), new Date(entry.end_time).getTime(),
-    ]))].sort((a, b) => a - b);
+    const boundaries = [...new Set(entries.flatMap(entry => [entry.start, entry.end]))].sort((a, b) => a - b);
     const segments = [];
     for (let i = 0; i < boundaries.length - 1; i++) {
       const start = boundaries[i], end = boundaries[i + 1];
-      const covering = entries.filter((entry) =>
-        new Date(entry.start_time).getTime() <= start && new Date(entry.end_time).getTime() >= end);
+      const covering = entries.filter(entry => entry.start <= start && entry.end >= end);
       if (!covering.length) continue;
       const machines = [...new Set(covering.flatMap((entry) => entry.machines))].sort();
       const note = [...new Set(covering.map((entry) => entry.note.trim()).filter(Boolean))].join("；");
       const sourceIds = [...new Set(covering.map((entry) => entry.id))].sort();
       const previous = segments[segments.length - 1];
-      if (previous && new Date(previous.end_time).getTime() === start && previous.note === note &&
+      if (previous && previous.end === start && previous.note === note &&
           JSON.stringify(previous.machines) === JSON.stringify(machines)) {
+        previous.end = end;
         previous.end_time = new Date(end).toISOString();
         previous.sourceIds = [...new Set([...previous.sourceIds, ...sourceIds])].sort();
         previous.id = previous.sourceIds.join("+");
@@ -151,7 +159,7 @@ function scheduleDisplayEntries(data) {
         segments.push({
           id: sourceIds.join("+"),
           sourceIds,
-          user,
+          start, end, user,
           start_time: new Date(start).toISOString(),
           end_time: new Date(end).toISOString(),
           machines,
@@ -159,63 +167,112 @@ function scheduleDisplayEntries(data) {
         });
       }
     }
-    result.push(...segments);
+    // A long booking split around a shorter one can have the same source IDs twice.
+    const seen = new Set();
+    for (const segment of segments) {
+      if (seen.has(segment.id)) segment.id += `@${segment.start}`;
+      seen.add(segment.id);
+      result.push(segment);
+    }
   }
-  return result.sort((a, b) => new Date(a.start_time) - new Date(b.start_time) ||
+  return result.sort((a, b) => a.start - b.start ||
     a.user.localeCompare(b.user, "zh-CN") || a.id.localeCompare(b.id));
 }
 
-function scheduleListHTML(data, displayEntries) {
-  if (!displayEntries.length) {
-    const message = data.last_synced_at
-      ? "这段时间没有排期。共享表格更新后，Agent 会在下一次扫描时同步。"
-      : "尚未收到共享表格同步。请检查 Agent 是否已成功调用同步接口。";
-    return `<p class="schedule-empty">${message}</p>`;
+function highlightDay(key, reveal) {
+  const dates = $("#schedule-dates");
+  for (const button of dates.children) {
+    const current = button.dataset.date === key;
+    button.setAttribute("aria-pressed", String(current));
+    if (current && reveal) dates.scrollLeft = button.offsetLeft - (dates.clientWidth - button.offsetWidth) / 2;
   }
-  const groups = new Map();
-  for (const entry of displayEntries) {
-    const key = scheduleDayKey(entry.start_time);
-    if (!groups.has(key)) groups.set(key, []);
-    groups.get(key).push(entry);
-  }
-  const serverNow = new Date(data.server_time).getTime();
-  return `<div class="schedule-days">${[...groups.entries()].map(([day, entries]) => `
-    <section class="schedule-day" aria-label="${scheduleDayTitle(day)}">
-      <h2 class="schedule-day-title"><span>${scheduleDayTitle(day)}</span><small>${entries.length} 个时段</small></h2>
-      <div class="schedule-table-wrap">
-        <table class="schedule-table">
-          <thead><tr><th scope="col">时间</th><th scope="col">占用人</th><th scope="col">机器 IP</th><th scope="col">备注</th></tr></thead>
-          <tbody>${entries.map((entry) => {
-            const start = new Date(entry.start_time).getTime();
-            const end = new Date(entry.end_time).getTime();
-            const active = start <= serverNow && serverNow < end;
-            const past = end <= serverNow;
-            const selectable = `data-select-schedule="true" tabindex="0" role="button" aria-pressed="false" title="点击查看关联机器" aria-label="${esc(entry.user)} 的预约时段，点击查看关联机器"`;
-            return `<tr class="${active ? "is-active" : past ? "is-past" : ""}" data-schedule-id="${esc(entry.id)}" ${selectable}>
-              <td data-label="时间"><time datetime="${esc(entry.start_time)}">${scheduleRange(entry)}</time>${active ? '<span class="schedule-now">进行中</span>' : past ? '<span class="schedule-ended">已结束</span>' : ""}</td>
-              <td data-label="占用人"><span class="schedule-user">${esc(entry.user)}</span></td>
-              <td data-label="机器 IP"><span class="schedule-machines">${entry.machines.map((ip) => `<code>${esc(ip)}</code>`).join("")}</span></td>
-              <td data-label="备注"><span class="schedule-note">${entry.note ? esc(entry.note) : "—"}</span></td>
-            </tr>`;
-          }).join("")}</tbody>
-        </table>
-      </div>
-    </section>`).join("")}</div>`;
 }
 
 function renderSchedules(data) {
+  const previous = lastScheduleData;
+  const newWindow = previous?.window.start !== data.window.start || previous?.window.end !== data.window.end ||
+    previous?.schedule_timezone !== data.schedule_timezone;
+  if (newWindow) buildCalendar(data);
+  const previousTime = scheduleNow;
+  scheduleNow = Date.parse(data.server_time);
   lastScheduleData = data;
-  lastScheduleView = scheduleDisplayEntries(data);
+  const changed = newWindow || !!previous.last_synced_at !== !!data.last_synced_at ||
+    JSON.stringify(previous.schedules) !== JSON.stringify(data.schedules);
+  if (changed) lastScheduleView = scheduleDisplayEntries(data);
   const sync = $("#schedule-sync");
   const syncedAt = data.last_scanned_at || data.last_synced_at;
-  const stale = data.last_scanned_at && Date.now() - new Date(data.last_scanned_at).getTime() > 90 * 60 * 1000;
-  setText(sync, syncedAt ? `表格扫描于 ${fmtDT(syncedAt)}${stale ? "（可能滞后）" : ""}` : "尚未收到表格同步");
+  const stale = syncedAt && scheduleNow - Date.parse(syncedAt) > 90 * 60 * 1000;
+  const stamp = value => `${scheduleDayKey(value).slice(5)} ${scheduleTime(value)}`;
+  const scanned = syncedAt && (scheduleDayKey(syncedAt) === scheduleDayKey(scheduleNow) ? scheduleTime(syncedAt) : stamp(syncedAt));
+  setText(sync, syncedAt ? `表格扫描于 ${scanned}${stale ? "（可能滞后）" : ""}` : "");
   sync.classList.toggle("stale", !!stale);
-  sync.title = syncedAt ? `最近成功接收：${data.last_synced_at ? fmtDT(data.last_synced_at) : "未知"}` : "Agent 每小时扫描共享表格并同步";
-  setHTML($("#schedule-content"), scheduleListHTML(data, lastScheduleView));
+  const zone = calendarTime.resolvedOptions().timeZone;
+  sync.title = data.last_synced_at ? `最近成功接收 ${stamp(data.last_synced_at)}（${zone}）` : "";
+  setText($("#schedule-zone"), zone === Intl.DateTimeFormat().resolvedOptions().timeZone ? "" : zone);
+  const crossedBoundary = lastScheduleView.some(({ start, end }) =>
+    (previousTime < start) !== (scheduleNow < start) || (previousTime < end) !== (scheduleNow < end));
+  if (changed || crossedBoundary) {
+    drawSchedule(newWindow);
+    updateCardReservationStates();
+  } else {
+    updateTimeMarker(selectedDay, scheduleNow);
+  }
+}
+
+function drawSchedule(reset = false) {
+  if (!lastScheduleData) return;
+  const viewport = $("#schedule-viewport"), content = $("#schedule-content");
+  const dates = $("#schedule-dates");
+  const query = scheduleQuery.trim().toLowerCase();
+  selectedDay = calendarDays.find(day => day.key === dateKey) || calendarDays[0];
+  dateKey = selectedDay === calendarDays[0] ? null : selectedDay.key;
+  const entries = lastScheduleView.filter(e => matchesText(query, e.user, e.note) ||
+    e.machines.some(ip => matchesText(query, ip, scheduleMachines.get(ip))));
+  const hasData = lastScheduleView.length > 0;
+  $("#schedule-toolbar").hidden = !hasData && !query;
+  const focusedDate = document.activeElement?.dataset.date;
+  setHTML(dates, dateButtons(entries));
+  highlightDay(selectedDay.key, reset);
+  if (focusedDate && !dates.contains(document.activeElement)) {
+    dates.querySelector('[aria-pressed="true"]')?.focus({ preventScroll: true });
+  }
+  let html = timelineHTML(selectedDay, entries, scheduleMachines, scheduleNow, query);
+  $("#schedule-foot").hidden = !html;
+  if (!html) {
+    let message = query ? "没有匹配的排期" : "当天没有排期";
+    if (!hasData) message = lastScheduleData.last_synced_at ? "未来八天没有排期" : "尚未收到共享表格同步";
+    html = `<p class="schedule-empty">${message}</p>`;
+  }
+  const active = document.activeElement;
+  const focusedId = active?.dataset.scheduleId;
+  const ip = active?.closest(".machine-row")?.dataset.ip;
+  if (html !== content.__renderedHTML) $("#schedule-tooltip").hidden = true;
+  setHTML(content, html);
+  if (focusedId && !active.isConnected) {
+    const target = [...content.querySelectorAll("[data-schedule-id]")].find(el =>
+      el.dataset.scheduleId === focusedId && el.closest(".machine-row")?.dataset.ip === ip);
+    target?.focus({ preventScroll: true });
+  }
   updateScheduleViewport();
-  updateCardReservationStates();
+  updateTimeMarker(selectedDay, scheduleNow);
   applyLinkedSelection();
+  if (reset) {
+    viewport.scrollTop = 0;
+    viewport.scrollLeft = 0;
+    if ($(".ruler") && viewport.scrollWidth > viewport.clientWidth) {
+      const marker = !query && $(".now-label:not([hidden])");
+      const first = marker || [...content.querySelectorAll(".slot")].reduce((a, b) =>
+        a.offsetLeft < b.offsetLeft ? a : b);
+      centerTime(first);
+    }
+  }
+  updateURL();
+}
+
+function centerTime(el) {
+  const viewport = $("#schedule-viewport");
+  const width = viewport.clientWidth - $(".axis-heading").offsetWidth;
+  viewport.scrollLeft = el.offsetLeft - width / 2;
 }
 
 function setScheduleViewportHeight(value) {
@@ -293,26 +350,65 @@ function entryMatchesCard(entry, card) {
 }
 
 function updateCardReservationStates() {
-  const now = Date.now();
-  const activeEntries = lastScheduleView.filter((entry) =>
-    new Date(entry.start_time).getTime() <= now && now < new Date(entry.end_time).getTime());
+  const reserved = new Set(), owners = new Map();
+  for (const entry of lastScheduleView) {
+    for (const ip of entry.machines) {
+      reserved.add(ip);
+      if (entry.start > scheduleNow || scheduleNow >= entry.end) continue;
+      if (!owners.has(ip)) owners.set(ip, []);
+      owners.get(ip).push(`${entry.user} 至 ${scheduleRange(entry).split("–")[1]}`);
+    }
+  }
   for (const card of document.querySelectorAll("#hosts .host-card")) {
-    const unreserved = !!lastScheduleData && !activeEntries.some((entry) => entryMatchesCard(entry, card));
+    const { host, address } = card.dataset;
+    const current = owners.get(address) || owners.get(host) || [];
+    const unreserved = !!lastScheduleData?.last_synced_at && !current.length;
+    const owner = card.querySelector(".host-owner");
+    setText(owner, current.join("、"));
+    if (owner.title !== owner.textContent) owner.title = owner.textContent;
+    const jump = card.querySelector(".show-schedule");
+    jump.disabled = !reserved.has(address) && !reserved.has(host);
+    jump.title = jump.disabled ? "" : `查看 ${host} 的排期`;
+    if (jump.disabled) jump.removeAttribute("aria-description");
+    else jump.setAttribute("aria-description", jump.title);
     card.classList.toggle("is-unreserved", unreserved);
-    const reservationState = lastScheduleData ? (unreserved ? "unreserved" : "reserved") : null;
-    setHTML(card.querySelector(".badge-slot"), badgeHTML(hostStatus[card.dataset.host], reservationState));
+    updateBadge(card, hostStatus[host]);
+  }
+  filterHosts();
+}
+
+function updateBadge(card, status) {
+  const state = card.classList.contains("is-unreserved") ? "unreserved" : "reserved";
+  setHTML(card.querySelector(".badge-slot"), badgeHTML(status, lastScheduleData?.last_synced_at ? state : null));
+}
+
+function filterHosts() {
+  const filter = $("#host-filter").value;
+  const cards = document.querySelectorAll("#hosts .host-card");
+  let visible = 0;
+  for (const card of cards) {
+    const match = filter === "offline" ? card.classList.contains("offline") : card.querySelector(`.badge.${filter}`);
+    const hide = filter !== "all" && !match;
+    if (card.hidden !== hide) card.hidden = hide;
+    if (!hide) visible++;
+  }
+  $("#hosts-empty").hidden = !cards.length || !!visible;
+  if (linkedSelection?.type === "machine" && $("#hosts .host-card.is-source[hidden]")) {
+    linkedSelection = null;
+    applyLinkedSelection();
   }
 }
 
 function applyLinkedSelection() {
-  const rows = [...document.querySelectorAll("#schedule-content tr[data-schedule-id]")];
+  const rows = [...document.querySelectorAll("#schedule-content [data-schedule-id]")];
   const cards = [...document.querySelectorAll("#hosts .host-card")];
   const entries = lastScheduleView;
   let selectedEntry = null;
   let selectedCard = null;
   if (linkedSelection?.type === "schedule") {
     selectedEntry = entries.find((entry) => entry.id === linkedSelection.id) || null;
-    if (!selectedEntry) {
+    if (!selectedEntry || !rows.some(row => row.dataset.scheduleId === selectedEntry.id)) {
+      selectedEntry = null;
       linkedSelection = null;
     }
   } else if (linkedSelection?.type === "machine") {
@@ -328,12 +424,13 @@ function applyLinkedSelection() {
     linkedCards = cards.filter((card) => card !== selectedCard &&
       linkedEntries.some((entry) => entryMatchesCard(entry, card)));
   }
+  const associatedIds = new Set(linkedEntries.map(entry => entry.id));
   for (const row of rows) {
     const source = !!selectedEntry && row.dataset.scheduleId === selectedEntry.id;
-    const associated = !!selectedCard && linkedEntries.some((entry) => entry.id === row.dataset.scheduleId);
+    const associated = associatedIds.has(row.dataset.scheduleId);
     row.classList.toggle("is-source", source);
     row.classList.toggle("is-associated", associated);
-    if (row.dataset.selectSchedule === "true") row.setAttribute("aria-pressed", String(source));
+    if (row.getAttribute("aria-pressed") !== String(source)) row.setAttribute("aria-pressed", String(source));
   }
   for (const card of cards) {
     card.classList.toggle("is-source", card === selectedCard);
@@ -355,21 +452,60 @@ function selectLinkedMachine(host) {
   applyLinkedSelection();
 }
 
+function showMachine(host) {
+  const card = [...document.querySelectorAll(".host-card")].find(el => el.dataset.host === host);
+  if (!card) return;
+  if (card.hidden) {
+    $("#host-filter").value = "all";
+    filterHosts();
+    updateURL();
+  }
+  if (linkedSelection?.type !== "schedule" || !card.classList.contains("is-associated")) {
+    linkedSelection = { type: "machine", host };
+    applyLinkedSelection();
+  }
+  card.focus({ preventScroll: true });
+  card.scrollIntoView({ block: "center" });
+}
+
+function showMachineSchedule(card) {
+  const entries = lastScheduleView.filter(entry => entryMatchesCard(entry, card));
+  const entry = entries.find(e => e.end > scheduleNow) || entries.at(-1);
+  if (!entry) return;
+  linkedSelection = { type: "machine", host: card.dataset.host };
+  dateKey = scheduleDayKey(Math.max(calendarDays[0].start, entry.start));
+  const { host, address } = card.dataset;
+  if (!matchesText(scheduleQuery.trim().toLowerCase(), entry.user, entry.note, host, address)) {
+    scheduleQuery = $("#schedule-search").value = "";
+  }
+  drawSchedule(true);
+  const row = [...document.querySelectorAll(".machine-row")].find(el => cardMatchesIP(card, el.dataset.ip));
+  const slot = [...(row?.querySelectorAll(".slot") || [])].find(el => el.dataset.scheduleId === entry.id);
+  if (!slot) return;
+  slot.focus({ preventScroll: true });
+  slot.scrollIntoView({ block: "center" });
+  centerTime(slot);
+}
+
 function initScheduleLinking() {
-  const content = $("#schedule-content");
-  content.addEventListener("click", (ev) => {
-    const row = ev.target.closest('tr[data-select-schedule="true"]');
-    if (row) selectLinkedSchedule(row.dataset.scheduleId);
+  const filter = $("#host-filter"), search = $("#schedule-search");
+  filter.value = params.get("hosts") || "all";
+  if (!filter.value) filter.value = "all";
+  filter.addEventListener("change", () => { filterHosts(); updateURL(); });
+  search.value = scheduleQuery;
+  search.addEventListener("input", () => {
+    scheduleQuery = search.value;
+    drawSchedule(true);
   });
-  content.addEventListener("keydown", (ev) => {
-    const row = ev.target.closest('tr[data-select-schedule="true"]');
-    if (row && ev.target === row && (ev.key === "Enter" || ev.key === " ")) {
-      ev.preventDefault();
-      selectLinkedSchedule(row.dataset.scheduleId);
-    }
+  $("#schedule-dates").addEventListener("click", ev => {
+    const button = ev.target.closest("button[data-date]");
+    if (!button) return;
+    dateKey = button.dataset.date;
+    drawSchedule(true);
   });
   document.addEventListener("keydown", (ev) => {
-    if (ev.key === "Escape" && linkedSelection) {
+    if (ev.key !== "Escape" || ev.isComposing || ev.defaultPrevented || !$("#metric-tooltip").hidden) return;
+    if (linkedSelection && !ev.target.closest("input, select, .announcement")) {
       linkedSelection = null;
       applyLinkedSelection();
     }
@@ -382,7 +518,6 @@ async function refreshSchedules() {
   const button = $("#schedule-refresh");
   const content = $("#schedule-content");
   button.disabled = true;
-  button.textContent = "刷新中…";
   content.setAttribute("aria-busy", "true");
   try {
     const response = await fetch("/api/v1/schedules", { cache: "no-store" });
@@ -401,7 +536,6 @@ async function refreshSchedules() {
   } finally {
     scheduleRefreshInFlight = false;
     button.disabled = false;
-    button.textContent = "刷新排期";
     content.setAttribute("aria-busy", "false");
   }
 }
@@ -414,31 +548,18 @@ function statusHTML(s) {
   if (s && s.connected && s.chips.length) {
     const rows = s.chips.map((c) => {
       const hasTotal = Number(c.hbm_total) > 0 && Number.isFinite(Number(c.hbm_used));
-      const hbmPct = hasTotal ? (c.hbm_used / c.hbm_total) * 100 : null;
-      const hbmDetail = `${formatMB(c.hbm_used)} / ${formatMB(c.hbm_total)}`;
-      const hbmCell = hbmPct === null
-        ? `<span class="hbm-usage" title="${esc(hbmDetail)}">${esc(formatMB(c.hbm_used))}</span>`
-        : bar(hbmPct, 50, 85, "hbm", hbmDetail);
+      const hbmCell = hasTotal ? bar("hbm") :
+        `<span class="hbm-usage" title="${esc(formatMB(c.hbm_used))} / ${esc(formatMB(c.hbm_total))}">${esc(formatMB(c.hbm_used))}</span>`;
       return `<tr>
         <td><span class="chip-id">${esc(c.id)}</span></td>
-        <td>${bar(c.aicore ?? 0, 50, 85, "core")}</td>
+        <td>${bar("core")}</td>
         <td>${hbmCell}</td>
       </tr>`;
     }).join("");
-    const modelBlock = (s.models || []).length
-      ? `<div class="model-box">
-          <div class="section-label">运行模型</div>
-          ${(s.models || []).map((m) => `
-          <div class="model-item" title="${esc(m.model)}">
-            <div class="model-heading"><span class="model-name">${esc(m.model)}</span><span class="model-cont">${esc(m.container)}</span></div>
-            <div class="model-meta"><span>PID ${esc(m.pid)}</span><span>${esc(fmtUptime(m.uptime))}</span><button type="button" class="copy-pid" data-pid="${esc(m.pid)}" title="复制 PID" aria-label="复制 PID ${esc(m.pid)}">${COPY_ICON}</button></div>
-          </div>`).join("")}
-        </div>`
-      : "";
     return `<table class="chip-table">
-        <thead><tr><th scope="col">NPU</th><th scope="col">AI Core</th><th scope="col">HBM</th></tr></thead>
+        <thead><tr><th scope="col">NPU</th><th scope="col">AI Core (%)</th><th scope="col">HBM (%)</th></tr></thead>
         <tbody>${rows}</tbody>
-      </table>${modelBlock}`;
+      </table>`;
   }
   if (s && s.connected) {
     return `<div class="host-err">${esc(s.raw || s.error || "")}</div>`;
@@ -447,6 +568,30 @@ function statusHTML(s) {
     return `<div class="host-err">${esc(s.error || "连接失败")}</div>`;
   }
   return `<div class="host-err">正在读取设备状态…</div>`;
+}
+
+function updateStatus(box, status) {
+  // Keep the meter elements alive across samples so width and color can interpolate.
+  setHTML(box, statusHTML(status));
+  const table = box.querySelector(".chip-table");
+  if (table) status.chips.forEach((chip, i) => {
+    const row = table.tBodies[0].rows[i];
+    updateMeter(row.querySelector(".core"), chip.aicore);
+    const hbm = row.querySelector(".hbm");
+    if (hbm) updateMeter(hbm, chip.hbm_used / chip.hbm_total * 100,
+      `${formatMB(chip.hbm_used)} / ${formatMB(chip.hbm_total)}`);
+  });
+  const models = table ? status.models || [] : [];
+  setHTML(box.parentElement.querySelector(".model-slot"), models.length ? `<div class="model-box">
+    ${models.map(m => `
+      <div class="model-item" title="${esc(m.model)}">
+        <div class="model-heading"><span class="model-name">${esc(m.model)}</span><span class="model-cont">${esc(m.container)}</span></div>
+        <div class="model-meta">
+          <span class="model-pid">PID ${esc(m.pid)}<button type="button" class="copy-pid" data-pid="${esc(m.pid)}" title="复制 PID" aria-label="复制 PID ${esc(m.pid)}">${COPY_ICON}</button></span>
+          <span>${esc(fmtUptime(m.uptime))}</span>
+        </div>
+      </div>`).join("")}
+    </div>` : "");
 }
 
 function badgeHTML(s, reservationState = null) {
@@ -499,10 +644,29 @@ function hostCardShell(name, address) {
   const machineAddress = address || name;
   const addressHTML = address && address !== name ? `<span class="host-address">${esc(address)}</span>` : "";
   return `<article class="host-card" data-host="${esc(name)}" data-address="${esc(machineAddress)}" tabindex="0" aria-label="${esc(name)} ${esc(machineAddress)} 机器卡片，点击关联排期">
-    <div class="host-head"><span class="host-identity"><span class="host-name">${esc(name)}</span>${addressHTML}</span><span class="badge-slot"></span></div>
-    <div class="announce" title="双击编辑公告" tabindex="0" role="textbox" aria-label="${esc(name)} 公告" data-host="${esc(name)}"></div>
-    <div class="announce-msg" role="status" hidden></div>
+    <div class="host-head">
+      <div class="host-identity">
+        <span class="host-name" title="${esc(name)}">${esc(name)}</span>
+        ${addressHTML}
+      </div>
+      <button class="show-schedule" type="button" disabled>
+        <span class="badge-slot"></span>
+        <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6 18 18 6M7 6h11v11"/></svg>
+        <span class="host-owner"></span>
+      </button>
+    </div>
     <div class="status-box"></div>
+    <div class="announcement">
+      <div class="announce" title="双击编辑公告" tabindex="0" role="textbox" aria-readonly="true" aria-label="${esc(name)} 公告" data-host="${esc(name)}"></div>
+      <button class="edit-announce" type="button" aria-label="编辑 ${esc(name)} 公告" title="编辑公告">
+        <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m4 16 12-12a2.8 2.8 0 0 1 4 4L8 20l-5 1zM14 6l4 4"/></svg>
+        <span>添加公告</span>
+      </button>
+      <button class="save-announce" type="button">保存</button>
+      <button class="cancel-announce" type="button">取消</button>
+      <div class="announce-msg" role="status" hidden></div>
+    </div>
+    <div class="model-slot" aria-label="运行模型"></div>
     ${reservation}
   </article>`;
 }
@@ -513,24 +677,107 @@ function updateCards() {
   for (const card of box.querySelectorAll(".host-card")) {
     const name = card.dataset.host;
     const s = hostStatus[name];
-    card.dataset.address = s?.address || name;
     // updated_at 不参与渲染；有效数据未变时，连 HTML 字符串也不再生成。
     const signature = s ? JSON.stringify([s.connected, !!s.disabled, s.error, s.chips, s.raw, s.models || []]) : "";
     if (card.__statusSignature !== signature) {
       card.__statusSignature = signature;
-      card.classList.toggle("offline", !!(s && (!s.connected || !s.chips.length)));
-      setHTML(card.querySelector(".badge-slot"), badgeHTML(s));
-      setHTML(card.querySelector(".status-box"), statusHTML(s));
+      card.classList.toggle("offline", !!(s && (s.disabled || !s.connected || !s.chips.length)));
+      updateBadge(card, s);
+      updateStatus(card.querySelector(".status-box"), s);
     }
     if (SHOW_RESERVATIONS) {
       setHTML(card.querySelector(".queue-box"), queueHTML(name));
       setText(card.querySelector(".queue-count"), `${(queueByHost[name] || []).length} 条`);
     }
     const ann = card.querySelector(".announce");
-    if (ann && document.activeElement !== ann && !ann.dataset.dirty) setText(ann, announcements[name] || "");
+    if (!ann.isContentEditable && !ann.dataset.dirty) setText(ann, announcements[name] || "");
   }
-  updateCardReservationStates();
-  applyLinkedSelection();
+  if ($("#host-filter").value !== "all") filterHosts();
+}
+
+function initAnnouncement(row) {
+  const el = row.querySelector(".announce");
+  const trigger = row.querySelector(".edit-announce");
+  const msg = row.querySelector(".announce-msg");
+  let original = "";
+  let pending = Promise.resolve();
+  let revision = 0;
+
+  function edit() {
+    if (el.isContentEditable) return;
+    original = el.textContent;
+    el.contentEditable = "true";
+    el.setAttribute("aria-readonly", "false");
+    el.focus();
+  }
+
+  function finish(save, returnFocus) {
+    if (!el.isContentEditable) return;
+    const text = save ? el.textContent.trim() : original;
+    el.contentEditable = "false";
+    el.setAttribute("aria-readonly", "true");
+    // Clear any placeholder <br> left by the browser when deleting a notice.
+    el.textContent = text;
+    if (returnFocus) trigger.focus({ preventScroll: true });
+    if (!save || (text === original && !el.dataset.dirty)) return;
+
+    // Keep the draft through dashboard updates, including while the PUT is pending.
+    el.dataset.dirty = "1";
+    row.setAttribute("aria-busy", "true");
+    msg.hidden = true;
+    el.removeAttribute("aria-invalid");
+    const id = ++revision;
+    pending = pending.then(() => persist(text, id));
+  }
+
+  async function persist(text, id) {
+    try {
+      const res = await fetch("/api/announcements/" + encodeURIComponent(el.dataset.host), {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text }),
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      announcements[el.dataset.host] = text;
+      if (id !== revision) return;
+      delete el.dataset.dirty;
+      if (!eventSource) {
+        auxRefreshNeeded = true;
+        refreshDashboard();
+      }
+    } catch {
+      if (id !== revision) return;
+      el.setAttribute("aria-invalid", "true");
+      msg.textContent = "保存失败，内容已保留。请重新编辑后保存。";
+      msg.hidden = false;
+    } finally {
+      if (id === revision) row.removeAttribute("aria-busy");
+    }
+  }
+
+  trigger.addEventListener("click", edit);
+  el.addEventListener("dblclick", edit);
+  el.addEventListener("click", ev => { if (ev.pointerType === "touch") edit(); });
+  // Buttons may not receive focus on pointer down (notably in Safari).
+  for (const button of row.querySelectorAll(".save-announce, .cancel-announce")) {
+    button.addEventListener("pointerdown", ev => ev.preventDefault());
+    button.addEventListener("click", () => finish(button.classList.contains("save-announce"), true));
+  }
+  row.addEventListener("focusout", ev => {
+    if (!row.contains(ev.relatedTarget)) finish(true, false);
+  });
+  row.addEventListener("keydown", ev => {
+    if (ev.isComposing) return;
+    if (ev.key === "Escape" && el.isContentEditable) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      finish(false, true);
+    } else if (ev.target === el && (ev.key === "Enter" || ev.key === "F2")) {
+      ev.preventDefault();
+      if (!el.isContentEditable) edit();
+      else if (ev.key === "Enter") finish(true, true);
+    }
+  });
 }
 
 function renderHosts() {
@@ -549,67 +796,14 @@ function renderHosts() {
       end.value = toLocalInput(d);
     });
   });
-  box.querySelectorAll(".announce").forEach((el) => {
-    let editOrigin = "";
-    const edit = () => {
-      if (el.isContentEditable) return;
-      editOrigin = el.textContent;
-      el.contentEditable = "true";
-      el.focus();
-    };
-    el.addEventListener("dblclick", edit);
-    const save = async () => {
-      if (!el.isContentEditable) return;
-      el.contentEditable = "false";
-      if (el.dataset.cancelled) {
-        delete el.dataset.cancelled;
-        return;
-      }
-      const text = el.textContent.trim();
-      setText(el, text);
-      const msg = el.parentElement.querySelector(".announce-msg");
-      msg.hidden = true;
-      el.removeAttribute("aria-invalid");
-      try {
-        const res = await fetch("/api/announcements/" + encodeURIComponent(el.dataset.host), {
-          method: "PUT",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ text }),
-        });
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        announcements[el.dataset.host] = text;
-        delete el.dataset.dirty;
-        if (!eventSource) {
-          auxRefreshNeeded = true;
-          refreshDashboard();
-        }
-      } catch {
-        // 后台刷新不得覆盖未保存内容；用户重新编辑并失焦即可重试。
-        el.dataset.dirty = "1";
-        el.setAttribute("aria-invalid", "true");
-        msg.textContent = "保存失败，内容已保留；请重新编辑后保存。";
-        msg.hidden = false;
-      }
-    };
-    el.addEventListener("blur", save);
-    el.addEventListener("keydown", (ev) => {
-      if (!el.isContentEditable && (ev.key === "Enter" || ev.key === "F2")) {
-        ev.preventDefault();
-        edit();
-      } else if (ev.key === "Enter") {
-        ev.preventDefault();
-        el.blur();
-      } else if (ev.key === "Escape" && el.isContentEditable) {
-        el.dataset.cancelled = "1";
-        setText(el, editOrigin);
-        el.blur();
-      }
-    });
-  });
+  box.querySelectorAll(".announcement").forEach(initAnnouncement);
   updateCards();
+  updateCardReservationStates();
+  applyLinkedSelection();
 }
 
 function applyDashboard(data) {
+  const previous = hostStatus;
   hostStatus = data.hosts || {};
   if (data.announcements && typeof data.announcements === "object") announcements = data.announcements;
   if (SHOW_RESERVATIONS && Array.isArray(data.queue)) {
@@ -617,9 +811,13 @@ function applyDashboard(data) {
     for (const e of data.queue) (queueByHost[e.host] ||= []).push(e);
   }
   const names = Object.keys(hostStatus);
-  if (names.join("\n") !== hostNames.join("\n")) {
+  const machinesChanged = names.length !== hostNames.length || names.some((name, index) =>
+    name !== hostNames[index] || hostStatus[name]?.address !== previous[name]?.address);
+  if (machinesChanged) {
+    scheduleMachines = new Map(names.map(name => [hostStatus[name]?.address || name, name]));
     hostNames = names;
     renderHosts();
+    drawSchedule();
   } else {
     updateCards();
   }
@@ -729,6 +927,7 @@ function initMetricTooltip() {
     if (meter) show(meter);
   });
   box.addEventListener("focusout", hide);
+  document.addEventListener("keydown", ev => { if (ev.key === "Escape") hide(); });
   addEventListener("scroll", hide, { passive: true });
   addEventListener("resize", hide, { passive: true });
 }
@@ -747,6 +946,7 @@ async function copyPID(button) {
     textarea.select();
     try { copied = document.execCommand("copy"); } catch { /* 由下方显示失败状态 */ }
     textarea.remove();
+    button.focus({ preventScroll: true });
   }
   clearTimeout(button.__copyTimer);
   button.classList.toggle("done", copied);
@@ -768,6 +968,10 @@ async function copyPID(button) {
 function initActions() {
   const box = $("#hosts");
   box.addEventListener("click", async (ev) => {
+    if (ev.target.closest(".show-schedule:enabled")) {
+      showMachineSchedule(ev.target.closest(".host-card"));
+      return;
+    }
     const copyButton = ev.target.closest(".copy-pid");
     if (copyButton) {
       await copyPID(copyButton);
@@ -787,7 +991,9 @@ function initActions() {
       }
       return;
     }
-    if (ev.target.closest("button, input, summary, a, .announce, [contenteditable]")) return;
+    if (ev.target.closest("button, input, summary, a, .announcement, .meter[data-detail], [contenteditable]")) return;
+    const selection = window.getSelection();
+    if (!selection.isCollapsed && selection.containsNode(ev.target, true)) return;
     const card = ev.target.closest(".host-card");
     if (card) selectLinkedMachine(card.dataset.host);
   });
@@ -872,6 +1078,7 @@ initActions();
 initScheduleLinking();
 initScheduleViewportResize();
 initMetricTooltip();
+initTimelineInteractions();
 startLiveUpdates();
 refreshSchedules();
 setInterval(() => { if (!document.hidden) refreshSchedules(); }, 60000);

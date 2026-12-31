@@ -374,6 +374,7 @@ class ScheduleStore {
       success: true,
       version: this.state.version,
       server_time: now.toISOString(),
+      schedule_timezone: this.timeZone,
       window: { start: iso(startMs), end: iso(endMs) },
       last_scanned_at: this.state.last_scanned_at,
       last_synced_at: this.state.last_synced_at,

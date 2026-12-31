@@ -153,6 +153,7 @@ def main():
             _, _, payload = request(port, "GET", "/api/v1/schedules")
             current = json.loads(payload)
             assert current["version"] == 1 and len(current["schedules"]) == 2
+            assert current["schedule_timezone"] == "Asia/Shanghai"
             midnight = actual_now.replace(hour=0, minute=0, second=0, microsecond=0)
             assert datetime.fromisoformat(current["window"]["start"]) == midnight
             assert datetime.fromisoformat(current["window"]["end"]) == midnight + timedelta(days=8)
