@@ -31,24 +31,21 @@ function formatMB(value) {
   const gb = mb / 1024;
   return `${Number.isInteger(gb) ? gb : gb.toFixed(1)} GB`;
 }
+let activeMeter = null;
+
 function bar(kind) {
-  const attrs = kind === "hbm" ? ' role="img" tabindex="0"' : "";
-  return `<span class="meter ${kind}"${attrs}><span class="meter-track" aria-hidden="true"><span class="meter-fill"></span></span><span class="meter-value"></span></span>`;
+  return `<span class="meter ${kind}" role="img" tabindex="0"><span class="meter-track" aria-hidden="true"><span class="meter-fill"></span></span></span>`;
 }
 
 function updateMeter(meter, pct, detail) {
   const numeric = Number(pct);
   const p = Number.isFinite(numeric) ? Math.max(0, Math.min(100, numeric)) : 0;
-  if (meter.__value === p && meter.dataset.detail === detail) return;
+  const label = detail ? `HBM ${p.toFixed(0)}% · ${detail}` : `AI Core ${p.toFixed(0)}%`;
+  if (meter.__value === p && meter.getAttribute("aria-label") === label) return;
   meter.__value = p;
-  meter.classList.toggle("high", p >= 85);
   meter.querySelector(".meter-fill").style.setProperty("--value", `${p}%`);
-  setText(meter.querySelector(".meter-value"), p.toFixed(0));
-  if (detail) {
-    meter.dataset.detail = detail;
-    meter.setAttribute("aria-label", `${detail}，使用率 ${p.toFixed(0)}%`);
-    if (meter.matches(":hover, :focus")) setText($("#metric-tooltip"), detail);
-  }
+  meter.setAttribute("aria-label", label);
+  if (meter === activeMeter) showMetricTooltip(meter);
 }
 
 /** ps etime (SS / MM:SS / HH:MM:SS / D-HH:MM:SS) -> "已运行 1d 2h 3m" */
@@ -557,7 +554,7 @@ function statusHTML(s) {
       </tr>`;
     }).join("");
     return `<table class="chip-table">
-        <thead><tr><th scope="col">NPU</th><th scope="col">AI Core (%)</th><th scope="col">HBM (%)</th></tr></thead>
+        <thead><tr><th scope="col">NPU</th><th scope="col">AI Core</th><th scope="col">HBM</th></tr></thead>
         <tbody>${rows}</tbody>
       </table>`;
   }
@@ -657,6 +654,9 @@ function hostCardShell(name, address) {
     </div>
     <div class="status-box"></div>
     <div class="announcement">
+      <svg class="notice-icon" aria-hidden="true" viewBox="0 0 24 24">
+        <path d="M3 9h5l11-5v15L8 14H3zM8 9v5l2 6H6l-2-6M22 10v3"/>
+      </svg>
       <div class="announce" title="双击编辑公告" tabindex="0" role="textbox" aria-readonly="true" aria-label="${esc(name)} 公告" data-host="${esc(name)}"></div>
       <button class="edit-announce" type="button" aria-label="编辑 ${esc(name)} 公告" title="编辑公告">
         <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m4 16 12-12a2.8 2.8 0 0 1 4 4L8 20l-5 1zM14 6l4 4"/></svg>
@@ -693,6 +693,7 @@ function updateCards() {
     if (!ann.isContentEditable && !ann.dataset.dirty) setText(ann, announcements[name] || "");
   }
   if ($("#host-filter").value !== "all") filterHosts();
+  if (activeMeter && (!activeMeter.isConnected || activeMeter.closest("[hidden]"))) hideMetricTooltip();
 }
 
 function initAnnouncement(row) {
@@ -893,43 +894,47 @@ function startLiveUpdates() {
   };
 }
 
-function initMetricTooltip() {
+function hideMetricTooltip() {
+  activeMeter = null;
+  $("#metric-tooltip").hidden = true;
+}
+
+function showMetricTooltip(meter) {
   const tooltip = $("#metric-tooltip");
+  activeMeter = meter;
+  setText(tooltip, meter.getAttribute("aria-label"));
+  tooltip.hidden = false;
+  const rect = meter.getBoundingClientRect();
+  const width = tooltip.getBoundingClientRect().width;
+  const left = rect.left + (rect.width - width) / 2;
+  const top = rect.top - tooltip.offsetHeight - 6;
+  tooltip.style.left = `${Math.max(8, Math.min(document.documentElement.clientWidth - width - 8, left))}px`;
+  tooltip.style.top = `${top < 8 ? rect.bottom + 6 : top}px`;
+}
+
+function initMetricTooltip() {
   const box = $("#hosts");
-  let current = null;
-  const hide = () => {
-    current = null;
-    tooltip.hidden = true;
-  };
-  const show = (meter) => {
-    if (current === meter) return;
-    current = meter;
-    tooltip.textContent = meter.dataset.detail;
-    tooltip.style.visibility = "hidden";
-    tooltip.hidden = false;
-    const rect = meter.getBoundingClientRect();
-    const width = tooltip.offsetWidth;
-    const left = Math.max(8, Math.min(innerWidth - width - 8, rect.left + rect.width / 2 - width / 2));
-    const top = Math.max(8, rect.top - tooltip.offsetHeight - 8);
-    tooltip.style.left = `${left}px`;
-    tooltip.style.top = `${top}px`;
-    tooltip.style.visibility = "visible";
+  const inspect = (ev) => {
+    const meter = ev.target.closest(".meter");
+    if (meter && activeMeter !== meter) showMetricTooltip(meter);
   };
   box.addEventListener("pointerover", (ev) => {
-    const meter = ev.target.closest(".meter[data-detail]");
-    if (meter) show(meter);
+    if (ev.pointerType !== "touch") inspect(ev);
   });
   box.addEventListener("pointerout", (ev) => {
-    if (current && !current.contains(ev.relatedTarget)) hide();
+    if (activeMeter && !activeMeter.contains(ev.relatedTarget)) hideMetricTooltip();
   });
-  box.addEventListener("focusin", (ev) => {
-    const meter = ev.target.closest(".meter[data-detail]");
-    if (meter) show(meter);
+  box.addEventListener("click", (ev) => {
+    if (ev.pointerType === "touch") inspect(ev);
   });
-  box.addEventListener("focusout", hide);
-  document.addEventListener("keydown", ev => { if (ev.key === "Escape") hide(); });
-  addEventListener("scroll", hide, { passive: true });
-  addEventListener("resize", hide, { passive: true });
+  box.addEventListener("focusin", inspect);
+  box.addEventListener("focusout", hideMetricTooltip);
+  document.addEventListener("pointerdown", ev => {
+    if (activeMeter && !activeMeter.contains(ev.target)) hideMetricTooltip();
+  });
+  document.addEventListener("keydown", ev => { if (ev.key === "Escape") hideMetricTooltip(); });
+  addEventListener("scroll", hideMetricTooltip, { passive: true });
+  addEventListener("resize", hideMetricTooltip, { passive: true });
 }
 
 async function copyPID(button) {
@@ -991,7 +996,7 @@ function initActions() {
       }
       return;
     }
-    if (ev.target.closest("button, input, summary, a, .announcement, .meter[data-detail], [contenteditable]")) return;
+    if (ev.target.closest("button, input, summary, a, .announcement, .meter, [contenteditable]")) return;
     const selection = window.getSelection();
     if (!selection.isCollapsed && selection.containsNode(ev.target, true)) return;
     const card = ev.target.closest(".host-card");

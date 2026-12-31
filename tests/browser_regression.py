@@ -98,8 +98,13 @@ def check_timeline(page, hosts, now, schedule_entries):
             "machines": [hosts[f"npu-{machine:02d}"]["address"]], "note": note,
         })
     page.evaluate("refreshSchedules()")
+    slot.click()
     page.mouse.move(0, 0)
-    page.locator("#schedule-search").blur()
+    expect(page.locator(".host-card.is-associated")).to_have_count(2)
+    # Show the complete first row of cards and its matching booking in the README.
+    page.screenshot(path=str(ARTIFACTS / "dashboard-overview.png"),
+                    clip={"x": 0, "y": 0, "width": 1440, "height": 900})
+    slot.press("Escape")
     page.screenshot(path=str(ARTIFACTS / "timeline.png"))
     colors = [page.locator(selector).first.evaluate("el => getComputedStyle(el).backgroundColor")
               for selector in [".slot.is-past", ".slot.is-active", ".slot:not(.is-past,.is-active)"]]
@@ -109,6 +114,12 @@ def check_timeline(page, hosts, now, schedule_entries):
         page.set_viewport_size({"width": width, "height": 800})
         page.locator("#schedule-dates button").first.click()
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1")
+        # Tracks use the full meter width at every breakpoint, without inline readings.
+        assert page.locator(".chip-table tbody tr").first.evaluate("""row => {
+            const meters = [...row.querySelectorAll(".meter")];
+            return meters.length === 2 && meters.every(meter =>
+                !meter.textContent.trim() && meter.querySelector(".meter-track").offsetWidth === meter.offsetWidth);
+        }""")
         expect(page.locator(".now-label")).to_be_in_viewport()
         if width == 390:
             page.mouse.move(0, 0)
@@ -177,20 +188,20 @@ def check_meters(page):
             ctx.fillRect(0, 0, 1, 1);
             return [...ctx.getImageData(0, 0, 1, 1).data].slice(0, 3);
         };
-        return [49, 50, 84, 85].map(value => {
+        return [5, 49, 50, 84, 85, 95].map(value => {
             Object.assign(hosts["npu-01"].chips[0], {aicore: value, hbm_used: value, hbm_total: 100});
             applyDashboard({hosts});
-            return {core: rgb(core), hbm: rgb(hbm), focused: document.activeElement === hbm,
-                    high: core.classList.contains("high") && hbm.classList.contains("high")};
+            return {core: rgb(core), hbm: rgb(hbm), focused: document.activeElement === hbm};
         });
     }""")
     assert all(r["focused"] and r["core"] != r["hbm"] for r in result)
-    assert [r["high"] for r in result] == [False, False, False, True]
     for metric in ["core", "hbm"]:
-        assert result[0][metric] != result[-1][metric]
-        for i in (0, 2):
+        brightness = [0.213 * r + 0.715 * g + 0.072 * b for r, g, b in (row[metric] for row in result)]
+        assert brightness == sorted(brightness, reverse=True)
+        assert brightness[0] - brightness[-1] > 120
+        for i in (1, 3):
             assert max(abs(a - b) for a, b in zip(result[i][metric], result[i + 1][metric])) <= 4
-    expect(page.locator("#metric-tooltip")).to_have_text("85 MB / 100 MB")
+    expect(page.locator("#metric-tooltip")).to_have_text("HBM 95% · 95 MB / 100 MB")
     page.emulate_media(reduced_motion="no-preference")
 
 
@@ -358,6 +369,8 @@ def main():
             expect(npu02).to_have_class("host-card")
             expect(npu03).to_have_class("host-card is-unreserved")
             expect(npu03.locator(".announce")).to_be_hidden()
+            expect(npu03.locator(".notice-icon")).to_be_hidden()
+            expect(npu01.locator(".notice-icon")).to_be_visible()
             expect(npu03.locator(".show-schedule")).to_be_enabled()
             expect(page.locator('[data-host="npu-04"] .show-schedule')).to_be_disabled()
             assert npu01.locator(".chip-table").bounding_box()["y"] == npu03.locator(".chip-table").bounding_box()["y"]
@@ -373,11 +386,14 @@ def main():
             npu03.locator(".announce").fill("临时公告")
             npu03.locator(".save-announce").click()
             wait_until(page, lambda: announcements.get("npu-03") == "临时公告")
+            expect(npu03.locator(".notice-icon")).to_be_visible()
             npu03.locator(".edit-announce").click()
+            expect(npu03.locator(".notice-icon")).to_be_hidden()
             npu03.locator(".announce").fill("")
             npu03.locator(".announce").press("Enter")
             wait_until(page, lambda: announcements.get("npu-03") == "")
             expect(npu03.locator(".announce")).to_be_hidden()
+            expect(npu03.locator(".notice-icon")).to_be_hidden()
             expect(npu01.locator(".badge-slot .badge")).to_have_text("占用中")
             expect(npu01.locator(".badge-slot .badge")).to_have_css("color", "rgb(8, 127, 116)")
             expect(npu01.locator(".badge-slot .badge")).to_have_attribute("title", "采集在线，当前存在进行中的预约；仅表示预约状态，不代表实际负载。")
@@ -545,15 +561,20 @@ def main():
             expect(page.locator(".host-card.is-source, .slot.is-associated")).to_have_count(0)
             page.locator("#host-filter").select_option("all")
             page.locator(".host-name").first.hover()
-            expect(first_hbm).to_have_attribute("data-detail", "12 GB / 64 GB")
+            expect(first_hbm).to_have_attribute("aria-label", "HBM 19% · 12 GB / 64 GB")
             assert first_hbm.get_attribute("title") is None
             expect(first_hbm).not_to_contain_text("12 GB")
             first_hbm.hover()
             expect(page.locator("#metric-tooltip")).to_be_visible()
-            expect(page.locator("#metric-tooltip")).to_have_text("12 GB / 64 GB")
+            expect(page.locator("#metric-tooltip")).to_have_text("HBM 19% · 12 GB / 64 GB")
             page.locator(".host-name").first.hover()
             expect(page.locator("#metric-tooltip")).to_be_hidden()
-            first_hbm.focus()
+            npu01.locator(".show-schedule").press("Tab")
+            first_core = npu01.locator(".meter.core").first
+            expect(first_core).to_be_focused()
+            expect(page.locator("#metric-tooltip")).to_have_text("AI Core 0%")
+            first_core.press("Tab")
+            expect(first_hbm).to_be_focused()
             expect(page.locator("#metric-tooltip")).to_be_visible()
             page.evaluate("document.activeElement.blur()")
             expect(page.locator("#metric-tooltip")).to_be_hidden()
@@ -692,7 +713,14 @@ def main():
             expect(tooltip).to_be_hidden()
             expect(mobile.locator(".host-card.is-associated")).to_have_count(0)
             card = mobile.locator(".host-card").first
+            card.locator(".meter.core").first.tap()
+            expect(mobile.locator("#metric-tooltip")).to_be_in_viewport()
+            expect(mobile.locator("#metric-tooltip")).to_have_text("AI Core 0%")
+            card.locator(".meter.hbm").first.tap()
+            expect(mobile.locator("#metric-tooltip")).to_have_text("HBM 19% · 12 GB / 64 GB")
+            expect(mobile.locator(".host-card.is-source")).to_have_count(0)
             card.locator(".edit-announce").tap()
+            expect(mobile.locator("#metric-tooltip")).to_be_hidden()
             card.locator(".announce").fill("触屏编辑")
             card.locator(".cancel-announce").tap()
             expect(card.locator(".announce")).to_have_text("尚未保存的公告")

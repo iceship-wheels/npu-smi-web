@@ -54,7 +54,7 @@ html { scrollbar-gutter: stable; }
 button, select { cursor: pointer; color: inherit; }
 button { border: 0; background: none; padding: 0; }
 select { font: inherit; }
-button svg, .search svg {
+button svg, .search svg, .notice-icon {
   flex: none;
   width: 17px;
   height: 17px;
@@ -317,11 +317,20 @@ button.machine-label:hover { color: var(--blue); text-decoration: underline; }
   align-items: center;
   flex-wrap: wrap;
   gap: 4px;
-  min-height: 28px;
-  margin-top: 6px;
+  min-height: 34px;
+  margin-top: 8px;
   cursor: default;
   font-size: 12px;
 }
+.notice-icon { display: none; color: var(--blue); margin-top: 5px; }
+.announcement:has(.announce:not(:empty)[aria-readonly="true"]) {
+  align-items: flex-start;
+  padding: 3px 4px 3px 10px;
+  background: #e6efff;
+  border-radius: 5px;
+  gap: 7px;
+}
+.announcement:has(.announce:not(:empty)[aria-readonly="true"]) .notice-icon { display: block; }
 .announcement button {
   padding: 4px 6px;
   min-height: 28px;
@@ -339,16 +348,19 @@ button.machine-label:hover { color: var(--blue); text-decoration: underline; }
   .host-card:not(:hover, :focus-within) .edit-announce { opacity: 0; }
 }
 .announce {
+  flex: 1;
   min-width: 0;
-  max-width: calc(100% - 34px);
+  padding-block: 4px;
+  font-size: 13px;
+  font-weight: 600;
   line-height: 20px;
-  color: #365380;
+  color: #193f88;
   overflow-wrap: anywhere;
   cursor: text;
 }
 .announce:empty:not([contenteditable="true"]) { display: none; }
 .announce[contenteditable="true"] {
-  flex: 1;
+  font-weight: 400;
   min-height: 28px;
   padding: 4px 6px;
   border-radius: 4px;
@@ -387,14 +399,15 @@ button.machine-label:hover { color: var(--blue); text-decoration: underline; }
   font-weight: 600;
   text-align: left;
 }
-.chip-table th:first-child { width: 44px; }
+.chip-table th:first-child { width: 40px; }
 .chip-table td {
-  padding: 2px 0;
+  padding: 0;
   border-bottom: 0;
   vertical-align: middle;
   white-space: nowrap;
 }
-.chip-table th:not(:first-child), .chip-table td:not(:first-child) { padding-left: 8px; }
+.chip-table :is(th, td):nth-child(2) { padding-right: 10px; }
+.chip-table :is(th, td):last-child { padding-left: 10px; }
 .chip-id {
   color: var(--ink);
   font-family: var(--mono);
@@ -404,14 +417,16 @@ button.machine-label:hover { color: var(--blue); text-decoration: underline; }
 }
 
 .meter {
-  display: grid;
-  grid-template-columns: minmax(24px, 1fr) 28px;
+  display: flex;
   align-items: center;
-  gap: 7px;
-  width: 100%;
+  height: 21px;
+  cursor: help;
 }
+.meter:focus-visible { outline-offset: -1px; }
 .meter-track {
-  height: 6px;
+  width: 100%;
+  height: 8px;
+  border-radius: 2px;
   overflow: hidden;
   background: var(--track);
 }
@@ -423,23 +438,15 @@ button.machine-label:hover { color: var(--blue); text-decoration: underline; }
   background: var(--meter-end);
   background: color-mix(in oklab, var(--meter-start), var(--meter-end) var(--value));
 }
-.meter.core { --meter-start: #96baff; --meter-end: #2b50c4; }
-.meter.hbm { --meter-start: #7acfc5; --meter-end: #00756e; }
+.meter.core { --meter-start: #adceff; --meter-end: #082ba7; }
+.meter.hbm { --meter-start: #7de1d5; --meter-end: #004a43; }
 @media (prefers-reduced-motion: no-preference) {
   .meter-fill { transition: width .32s ease-out, background-color .32s ease-out; }
 }
-.meter.high .meter-value { color: #b32e4a; font-weight: 600; }
-.meter-value {
-  color: var(--ink);
-  font-size: 12px;
-  font-variant-numeric: tabular-nums;
-  text-align: right;
-  white-space: nowrap;
-}
-.meter[data-detail] { cursor: help; }
 .metric-tooltip {
   position: fixed;
   z-index: 10;
+  width: max-content;
   max-width: min(320px, calc(100vw - 16px));
   padding: 5px 9px;
   border: 1px solid #31494d;
@@ -584,9 +591,6 @@ button.machine-label:hover { color: var(--blue); text-decoration: underline; }
 @media (max-width: 560px) {
   main { padding: 10px; }
   .hosts-grid { grid-template-columns: minmax(0, 1fr); gap: 12px; }
-  .chip-table th:first-child { width: 42px; }
-  .chip-table th:not(:first-child), .chip-table td:not(:first-child) { padding-left: 7px; }
-  .meter { gap: 5px; }
   .hbm-usage { font-size: 9px; }
   .resv-grid { grid-template-columns: 1fr; }
 }
